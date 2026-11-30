@@ -449,93 +449,329 @@ function renderJobs() {
 
 // ---------- file picker ----------
 
-let lastDir = null;
-try { lastDir = localStorage.getItem('vt_lastdir'); } catch { /* ignore */ }
+const VIDEO_NAME = /\.(mp4|mov|m4v|mkv|webm|avi|mts|m2ts|ts|wmv|flv|mpg|mpeg|3gp|ogv)$/i;
+const ACCEPT = 'video/*,.mov,.mkv,.avi,.mp4,.m4v,.webm,.mts';
+const isVideo = f => f.type.startsWith('video/') || VIDEO_NAME.test(f.name);
+const byName = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+const canPickFolder = typeof window.showDirectoryPicker === 'function';
 
-export function pickFiles({ multiple = false, title = 'Choose video' } = {}) {
-  if (!server.connected) return pickLocalFiles({ multiple });
+const store = (key, value) => { try { localStorage.setItem(key, value); } catch { /* ignore */ } };
+const stored = key => { try { return localStorage.getItem(key); } catch { return null; } };
+
+// Folder handles survive a reload only through IndexedDB (they cannot be turned into strings).
+function idb(mode, fn) {
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open('videotools', 1);
+    open.onupgradeneeded = () => open.result.createObjectStore('kv');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result, tx = db.transaction('kv', mode), req = fn(tx.objectStore('kv'));
+      tx.oncomplete = () => { db.close(); resolve(req.result); };
+      tx.onerror = tx.onabort = () => { db.close(); reject(tx.error); };
+    };
+  });
+}
+const idbGet = key => idb('readonly', s => s.get(key)).catch(() => undefined);
+const idbPut = (key, value) => idb('readwrite', s => s.put(value, key)).catch(e => console.warn('videotools: could not save', key, e));
+
+async function canRead(handle) {
+  const mode = { mode: 'read' };
+  try {
+    if (await handle.queryPermission(mode) === 'granted') return true;
+    return await handle.requestPermission(mode) === 'granted';
+  } catch { return false; } // requestPermission throws without a recent click
+}
+
+async function listLocal(dir) {
+  const dirs = [], handles = [];
+  for await (const h of dir.values()) {
+    if (h.name.startsWith('.')) continue;
+    if (h.kind === 'directory') dirs.push(h);
+    else if (VIDEO_NAME.test(h.name)) handles.push(h);
+  }
+  const files = await Promise.all(handles.map(h => h.getFile().catch(() => null)));
+  return { dirs: dirs.sort(byName), files: files.filter(Boolean) };
+}
+
+let dragFromPage = false;
+document.addEventListener('dragstart', () => { dragFromPage = true; });
+document.addEventListener('dragend', () => { dragFromPage = false; });
+
+/* Splits a drop into video files and folder handles. The items must be read before the drop event returns. */
+function readDrop(dt) {
+  const files = [], dirs = [];
+  let notVideo = 0, folderUnsupported = 0;
+  for (const item of Array.from(dt.items || [])) {
+    if (item.kind !== 'file') continue;
+    if (item.webkitGetAsEntry?.()?.isDirectory) {
+      if (item.getAsFileSystemHandle) dirs.push(item.getAsFileSystemHandle().catch(() => null));
+      else folderUnsupported++;
+    } else {
+      const f = item.getAsFile();
+      if (f && isVideo(f)) files.push(f); else notVideo++;
+    }
+  }
+  return Promise.all(dirs).then(d => ({ files, dirs: d.filter(h => h?.kind === 'directory'), notVideo, folderUnsupported }));
+}
+
+/* Calls onDrop({ files, dirs, notVideo, folderUnsupported }) when files or folders from the desktop are dropped on target.
+   `highlight` gets the class drop-over while they are dragged over it. */
+export function dropTarget(target, onDrop, { highlight = target, stop = false } = {}) {
+  let depth = 0;
+  const accept = e => {
+    if (dragFromPage || !Array.from(e.dataTransfer?.types || []).includes('Files')) return false;
+    e.preventDefault();
+    if (stop) e.stopPropagation();
+    return true;
+  };
+  const show = on => highlight.classList.toggle('drop-over', on);
+  target.addEventListener('dragenter', e => { if (accept(e)) { depth++; show(true); } });
+  target.addEventListener('dragover', e => { if (accept(e)) { e.dataTransfer.dropEffect = 'copy'; show(true); } });
+  target.addEventListener('dragleave', e => { if (accept(e) && --depth <= 0) { depth = 0; show(false); } });
+  target.addEventListener('drop', e => {
+    if (!accept(e)) return;
+    depth = 0; show(false);
+    readDrop(e.dataTransfer).then(onDrop);
+  });
+}
+
+export function dropMessage({ notVideo, folderUnsupported }) {
+  if (folderUnsupported) return 'This browser cannot open a dropped folder. Use Chrome or Edge, or drop the video files.';
+  return notVideo ? 'Not a video file' : 'Nothing to open';
+}
+
+/* In-page file browser over the job server's folders and over local folders the page remembers.
+   Local folders use the File System Access API (Chrome, Edge), so the slow system dialog is only needed
+   once per folder, or never when the folder is dropped on the dialog. */
+export function pickFiles({ multiple = false, title = 'Choose video', startDir = null } = {}) {
+  if (!server.connected && !canPickFolder && !startDir) return pickLocalFiles({ multiple });
   return new Promise(resolve => {
     let selected = new Map();
-    let current = null;
-    const pathInput = el('input', { type: 'text', class: 'mono', onkeydown: e => { if (e.key === 'Enter') load(pathInput.value); } });
-    const dirList = el('div', { class: 'list' });
+    let folders = [];
+    let loc = null; // { kind: 'server', path, parent } | { kind: 'local', root, names }
+    let listing = null;
+    let navSeq = 0;
+    let done = false;
+    const finish = files => { if (done) return; done = true; resolve(files); if (dlg.open) dlg.close(); };
+    const rootIds = new WeakMap();
+    let rootSeq = 0;
+    const rootId = h => { if (!rootIds.has(h)) rootIds.set(h, ++rootSeq); return rootIds.get(h); };
+
+    const pathInput = el('input', { type: 'text', class: 'mono', onkeydown: e => { if (e.key === 'Enter' && loc?.kind === 'server') openServer(pathInput.value); } });
+    const upBtn = el('button', { class: 'btn sm', title: 'up', onclick: up }, '↑');
+    const goBtn = el('button', { class: 'btn sm', onclick: () => openServer(pathInput.value) }, 'Go');
+    const places = el('div', { class: 'list places' });
     const fileList = el('div', { class: 'list' });
-    const localInput = el('input', { type: 'file', accept: 'video/*,.mov,.mkv,.avi,.mp4', multiple, class: 'hidden', onchange: () => {
-      const files = [...localInput.files].map(f => new MediaFile({ file: f }));
-      if (files.length) { dlg.close(); resolve(files); }
+    const systemInput = el('input', { type: 'file', accept: ACCEPT, multiple, class: 'hidden', onchange: () => {
+      const files = [...systemInput.files].map(f => new MediaFile({ file: f }));
+      if (files.length) finish(files);
     } });
-    const okBtn = el('button', { class: 'btn primary', disabled: true, onclick: () => { dlg.close(); resolve([...selected.values()]); } }, 'Select');
-    let sortKey = 'name';
-    try { sortKey = localStorage.getItem('vt_sort') || 'name'; } catch { /* ignore */ }
-    const sortSel = el('select', { title: 'sort files', onchange: () => { sortKey = sortSel.value; try { localStorage.setItem('vt_sort', sortKey); } catch { /* ignore */ } renderFiles(); } },
+    const okBtn = el('button', { class: 'btn primary', disabled: true, onclick: () => finish([...selected.values()]) }, 'Select');
+    let sortKey = stored('vt_sort') || 'name';
+    const sortSel = el('select', { title: 'sort files', onchange: () => { sortKey = sortSel.value; store('vt_sort', sortKey); renderList(); } },
       el('option', { value: 'name' }, 'name A→Z'), el('option', { value: 'name_desc' }, 'name Z→A'),
       el('option', { value: 'newest' }, 'newest first'), el('option', { value: 'oldest' }, 'oldest first'),
       el('option', { value: 'largest' }, 'largest first'));
     sortSel.value = sortKey;
+    const hint = multiple ? 'Click files to toggle. Double-click a file to pick just that one.' : 'Double-click a file, or select it and press Select.';
     const dlg = el('dialog', { class: 'picker' },
-      el('div', { class: 'dlg-head' }, title, el('button', { class: 'btn sm', onclick: () => { dlg.close(); resolve([]); } }, '✕')),
+      el('div', { class: 'dlg-head' }, title, el('button', { class: 'btn sm', onclick: () => finish([]) }, '✕')),
       el('div', { class: 'dlg-body' },
-        el('div', { class: 'crumbs' }, el('button', { class: 'btn sm', title: 'up', onclick: () => current?.parent && load(current.parent) }, '↑'), pathInput,
-          el('button', { class: 'btn sm', onclick: () => load(pathInput.value) }, 'Go'), sortSel),
-        el('div', { class: 'lists' }, dirList, fileList),
+        el('div', { class: 'crumbs' }, upBtn, pathInput, goBtn, sortSel),
+        el('div', { class: 'lists' }, places, fileList),
       ),
       el('div', { class: 'dlg-foot' },
-        el('span', { class: 'muted small', style: { flex: 1 } }, multiple ? 'Click files to toggle. Double-click a file to pick just that one.' : 'Double-click a file, or select it and press Select.'),
-        el('button', { class: 'btn', onclick: () => localInput.click() }, 'Local file instead…'), localInput, okBtn),
+        el('span', { class: 'muted small', style: { flex: 1 } }, `${hint} You can also drop videos or a folder here.`),
+        el('button', { class: 'btn', title: 'the operating system file dialog', onclick: () => systemInput.click() }, 'System dialog…'), systemInput, okBtn),
     );
     document.body.append(dlg);
-    dlg.addEventListener('close', () => dlg.remove());
+    dlg.addEventListener('close', () => { dlg.remove(); finish([]); });
+    dropTarget(dlg, async drop => {
+      if (drop.files.length) return finish((multiple ? drop.files : drop.files.slice(0, 1)).map(f => new MediaFile({ file: f })));
+      if (drop.dirs.length) {
+        for (const d of drop.dirs) await rememberFolder(d, false);
+        return openLocal(drop.dirs[0]);
+      }
+      toast(dropMessage(drop), true);
+    }, { stop: true });
 
     const updateOk = () => { okBtn.disabled = selected.size === 0; okBtn.textContent = selected.size > 1 ? `Select ${selected.size} files` : 'Select'; };
-    async function load(path) {
-      try {
-        current = await server.ls(path);
-      } catch (e) { toast(e.message, true); return; }
-      pathInput.value = current.path;
-      try { localStorage.setItem('vt_lastdir', current.path); } catch { /* ignore */ }
-      dirList.replaceChildren(
-        ...current.roots.filter(r => r !== current.path).map(r => el('div', { class: 'item muted', onclick: () => load(r) }, '⌂ ', el('span', { class: 'name' }, r))),
-        ...current.dirs.map(d => el('div', { class: 'item', onclick: () => load(d.path) }, '📁 ', el('span', { class: 'name' }, d.name))),
-      );
-      if (!current.dirs.length) dirList.append(el('div', { class: 'empty' }, 'no sub-folders'));
-      renderFiles();
+    const home = server.info?.home;
+    const tilde = p => home && (p === home || p.startsWith(home + '/')) ? '~' + p.slice(home.length) : p;
+
+    function renderPlaces() {
+      const items = [];
+      if (server.connected) {
+        const roots = server.info.roots || [];
+        const active = loc?.kind === 'server' ? roots.filter(r => loc.path === r || loc.path.startsWith(r + '/')).sort((a, b) => b.length - a.length)[0] : null;
+        items.push(el('div', { class: 'section' }, `Server · ${server.info.hostname}`));
+        for (const r of roots) items.push(el('div', { class: 'item' + (r === active ? ' active' : ''), title: r, onclick: () => openServer(r) }, '⌂ ', el('span', { class: 'name' }, tilde(r))));
+      }
+      items.push(el('div', { class: 'section' }, 'This computer'));
+      for (const h of folders) {
+        items.push(el('div', { class: 'item' + (loc?.root === h ? ' active' : ''), title: h.name, onclick: () => openLocal(h) }, '💻 ', el('span', { class: 'name' }, h.name),
+          el('button', { class: 'forget', title: 'forget this folder', onclick: e => { e.stopPropagation(); forgetFolder(h); } }, '✕')));
+      }
+      if (canPickFolder) items.push(el('div', { class: 'item add', onclick: addFolder }, '+ Add folder…'));
+      else items.push(el('div', { class: 'empty small' }, 'Remembering local folders needs Chrome or Edge.'));
+      places.replaceChildren(...items);
     }
-    function sortedFiles() {
-      const files = [...current.files];
-      const byName = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+
+    function setBar() {
+      const local = loc?.kind === 'local';
+      pathInput.readOnly = loc?.kind !== 'server';
+      pathInput.value = !loc ? '' : local ? [loc.root.name, ...loc.names].join('/') : loc.path;
+      goBtn.classList.toggle('hidden', local || !loc);
+      upBtn.disabled = !(local ? loc.names.length : loc?.parent);
+    }
+
+    function message(...nodes) { listing = null; fileList.replaceChildren(el('div', { class: 'empty' }, ...nodes)); }
+
+    function welcome() {
+      loc = null; setBar(); renderPlaces();
+      message(
+        el('p', {}, 'Drag videos or a folder here from your file manager.'),
+        canPickFolder && el('p', {}, el('button', { class: 'btn primary', onclick: addFolder }, 'Add a folder…')),
+        canPickFolder && el('p', { class: 'small' }, 'The system dialog opens once. After that this page remembers the folder.'),
+      );
+    }
+
+    function up() {
+      if (loc?.kind === 'server' && loc.parent) openServer(loc.parent);
+      else if (loc?.kind === 'local' && loc.names.length) openLocal(loc.root, loc.names.slice(0, -1));
+    }
+
+    async function openServer(path) {
+      const seq = ++navSeq;
+      let r;
+      try { r = await server.ls(path); } catch (e) { toast(e.message, true); return false; }
+      if (seq !== navSeq) return true;
+      loc = { kind: 'server', path: r.path, parent: r.parent };
+      store('vt_lastdir', r.path); store('vt_src', 'server');
+      setBar(); renderPlaces();
+      show({
+        dirs: r.dirs.map(d => ({ name: d.name, open: () => openServer(d.path) })),
+        files: r.files.map(f => ({ key: f.path, name: f.name, size: f.size, mtime: f.mtime, mf: () => new MediaFile(f) })),
+      });
+      return true;
+    }
+
+    async function openLocal(root, names = []) {
+      const seq = ++navSeq;
+      loc = { kind: 'local', root, names };
+      setBar(); renderPlaces();
+      message('reading folder…');
+      if (!await canRead(root)) {
+        if (seq !== navSeq) return;
+        message(
+          el('p', {}, `Allow this page to read "${root.name}" again.`),
+          el('p', {}, el('button', { class: 'btn primary', onclick: () => openLocal(root, names) }, 'Allow access')),
+          el('p', { class: 'small' }, 'If Chrome offers "Allow on every visit", choose it to skip this step next time.'),
+        );
+        return;
+      }
+      let dir = root;
+      const found = [];
+      try { for (const n of names) { dir = await dir.getDirectoryHandle(n); found.push(n); } } catch { /* moved or deleted: stay at the deepest folder that still exists */ }
+      let r;
+      try { r = await listLocal(dir); } catch (e) {
+        if (seq !== navSeq) return;
+        message(el('p', {}, `Cannot read "${root.name}": ${e.message}`),
+          el('p', {}, el('button', { class: 'btn', onclick: () => forgetFolder(root) }, 'Forget this folder')));
+        return;
+      }
+      if (seq !== navSeq) return;
+      loc.names = found;
+      setBar();
+      idbPut('lastLocal', { root, names: found });
+      store('vt_src', 'local');
+      const prefix = `local:${rootId(root)}:${found.join('/')}/`;
+      show({
+        dirs: r.dirs.map(h => ({ name: h.name, open: () => openLocal(root, [...found, h.name]) })),
+        files: r.files.map(f => ({ key: prefix + f.name, name: f.name, size: f.size, mtime: f.lastModified / 1000, mf: () => new MediaFile({ file: f }) })),
+      });
+    }
+
+    async function addFolder() {
+      let h;
+      try { h = await window.showDirectoryPicker({ id: 'videotools', mode: 'read', startIn: 'videos' }); }
+      catch (e) { if (e.name !== 'AbortError') toast(e.message, true); return; }
+      rememberFolder(h);
+    }
+
+    async function rememberFolder(h, open = true) {
+      let i = -1;
+      for (let k = 0; k < folders.length && i < 0; k++) if (await folders[k].isSameEntry(h)) i = k;
+      if (i >= 0) folders[i] = h; else folders.push(h);
+      await idbPut('folders', folders);
+      if (open) openLocal(h); else renderPlaces();
+    }
+
+    async function forgetFolder(h) {
+      folders = folders.filter(x => x !== h);
+      await idbPut('folders', folders);
+      if (loc?.root === h) openDefault(); else renderPlaces();
+    }
+
+    function show(l) { listing = l; renderList(); }
+
+    function sortedFiles(files) {
       const cmp = {
         name: byName, name_desc: (a, b) => byName(b, a),
         newest: (a, b) => (b.mtime || 0) - (a.mtime || 0) || byName(a, b), oldest: (a, b) => (a.mtime || 0) - (b.mtime || 0) || byName(a, b),
         largest: (a, b) => (b.size || 0) - (a.size || 0) || byName(a, b),
       }[sortKey] || byName;
-      return files.sort(cmp);
+      return [...files].sort(cmp);
     }
-    function renderFiles() {
-      if (!current) return;
-      fileList.replaceChildren(...sortedFiles().map(f => {
-        const item = el('div', { class: 'item' + (selected.has(f.path) ? ' selected' : '') },
+
+    function renderList() {
+      if (!listing) return;
+      const rows = listing.dirs.map(d => el('div', { class: 'item dir', onclick: d.open }, '📁 ', el('span', { class: 'name' }, d.name)));
+      for (const f of sortedFiles(listing.files)) {
+        const item = el('div', { class: 'item' + (selected.has(f.key) ? ' selected' : '') },
           el('span', { class: 'name' }, f.name), el('span', { class: 'date' }, fmtDate(f.mtime)), el('span', { class: 'size' }, fmtBytes(f.size)));
         item.addEventListener('click', () => {
-          const mf = new MediaFile(f);
           if (multiple) {
-            if (selected.has(f.path)) selected.delete(f.path); else selected.set(f.path, mf);
-          } else { selected = new Map([[f.path, mf]]); $$('.item.selected', fileList).forEach(x => x.classList.remove('selected')); }
-          item.classList.toggle('selected', selected.has(f.path));
+            if (selected.has(f.key)) selected.delete(f.key); else selected.set(f.key, f.mf());
+          } else { selected = new Map([[f.key, f.mf()]]); $$('.item.selected', fileList).forEach(x => x.classList.remove('selected')); }
+          item.classList.toggle('selected', selected.has(f.key));
           updateOk();
         });
-        item.addEventListener('dblclick', () => { dlg.close(); resolve([new MediaFile(f)]); });
-        return item;
-      }));
-      if (!current.files.length) fileList.append(el('div', { class: 'empty' }, 'no video files here'));
+        item.addEventListener('dblclick', () => finish([f.mf()]));
+        rows.push(item);
+      }
+      if (!listing.files.length) rows.push(el('div', { class: 'empty' }, 'no video files here'));
+      fileList.replaceChildren(...rows);
     }
+
+    async function openDefault() {
+      const serverStart = async () => {
+        const last = stored('vt_lastdir'), root = server.info?.roots?.[0] || '';
+        if (!(await openServer(last || root)) && last && last !== root) openServer(root);
+      };
+      if (server.connected && (stored('vt_src') !== 'local' || !folders.length)) return serverStart();
+      const last = await idbGet('lastLocal');
+      if (last?.root) {
+        for (const h of folders) if (await h.isSameEntry(last.root)) return openLocal(h, last.names || []);
+      }
+      if (folders.length) return openLocal(folders[0]);
+      if (server.connected) return serverStart();
+      welcome();
+    }
+
+    renderPlaces();
+    message('loading…');
     dlg.showModal();
-    load(lastDir || server.info?.roots?.[0] || '');
+    idbGet('folders').then(list => {
+      folders = Array.isArray(list) ? list : [];
+      if (startDir) rememberFolder(startDir); else openDefault();
+    });
   });
 }
 
 export function pickLocalFiles({ multiple = false } = {}) {
   return new Promise(resolve => {
-    const input = el('input', { type: 'file', accept: 'video/*,.mov,.mkv,.avi,.mp4', multiple });
+    const input = el('input', { type: 'file', accept: ACCEPT, multiple });
     input.onchange = () => resolve([...input.files].map(f => new MediaFile({ file: f })));
     input.oncancel = () => resolve([]);
     input.click();
@@ -543,12 +779,9 @@ export function pickLocalFiles({ multiple = false } = {}) {
 }
 
 export function makeDropZone(zone, onFiles) {
-  zone.addEventListener('dragover', e => { e.preventDefault(); zone.classList.add('over'); });
-  zone.addEventListener('dragleave', () => zone.classList.remove('over'));
-  zone.addEventListener('drop', e => {
-    e.preventDefault(); zone.classList.remove('over');
-    const files = [...e.dataTransfer.files].filter(f => /video|\.(mov|mp4|mkv|avi|webm|m4v|mts)$/i.test(f.type + f.name)).map(f => new MediaFile({ file: f }));
-    if (files.length) onFiles(files);
+  dropTarget(zone, drop => {
+    if (drop.files.length) onFiles(drop.files.map(f => new MediaFile({ file: f })));
+    else toast(drop.dirs.length ? 'Drop the video files themselves, not a folder' : dropMessage(drop), true);
   });
 }
 
@@ -576,10 +809,18 @@ export class CommandPanel {
     const pre = this.getPrelude?.() || '';
     return this.scriptMode ? `#!/bin/bash\nset -e\n${pre ? pre + '\n' : ''}\n${body}\n` : body;
   }
+  /* Moves the run button next to `before`, outside the panel. There it is hidden while no server is connected. */
+  placeRunButton(before) {
+    this.runBtn.className = 'btn';
+    before.before(this.runBtn);
+    this.runOutside = true;
+    this.refresh();
+  }
   refresh() {
     const cmds = this.getCommands();
     this.pre.textContent = cmds.length ? this.text() : '(pick a file first)';
     this.runBtn.disabled = !server.connected || !cmds.length;
+    this.runBtn.classList.toggle('hidden', !!this.runOutside && !server.connected);
     this.copyBtn.disabled = !cmds.length;
     this.note.textContent = server.connected ? '' : 'No server connected: copy the command and run it in a terminal with ffmpeg installed.';
   }

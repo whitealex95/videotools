@@ -1,4 +1,4 @@
-import { $, el, initPage, pickFiles, codecSummary, fmtTime, parseTime, CommandPanel, outputPath, toast, frameStepButtons, arrowKeyStep, clamp } from '../assets/common.js';
+import { $, el, initPage, pickFiles, dropTarget, dropMessage, MediaFile, codecSummary, fmtTime, parseTime, CommandPanel, outputPath, toast, frameStepButtons, arrowKeyStep, clamp } from '../assets/common.js';
 import { EncodePanel } from '../assets/encode.js';
 import { Scrubber } from '../assets/scrubber.js';
 import { CropBox, cropFilter } from '../assets/cropbox.js';
@@ -20,7 +20,8 @@ new ResizeObserver(() => drawTexts()).observe(scrub.wrap);
 const cmd = new CommandPanel($('#cmd'));
 cmd.getCommands = () => state.info ? [buildArgs()] : [];
 cmd.getJobs = () => state.info && state.mf.isServer ? [{ label: `crop ${state.mf.name}`, args: buildArgs(), output: $('#out').value, duration: trimDuration() ?? state.info.duration }] : [];
-const exp = new ExportButton(cmd.actions, {
+const exp = new ExportButton($('#actions'), {
+  primary: true, statusFirst: true,
   run: async ({ onProgress, ctl }) => {
     const rect = crop.isFull() ? null : crop.getRect();
     let blob;
@@ -39,8 +40,19 @@ const exp = new ExportButton(cmd.actions, {
   },
 });
 exp.enabled = false;
+cmd.placeRunButton(exp.btn);
 
-$('#pick').onclick = async () => { const [mf] = await pickFiles({ title: 'Choose a video to crop' }); if (mf) load(mf); };
+const choose = async (startDir = null) => { const [mf] = await pickFiles({ title: 'Choose a video to crop', startDir }); if (mf) load(mf); };
+$('#pick').onclick = () => choose();
+$('#empty').onclick = () => choose();
+dropTarget(document, drop => {
+  const [file] = drop.files;
+  if (file) {
+    if (drop.files.length > 1) toast(`Crop takes one video. Opened ${file.name}.`);
+    load(new MediaFile({ file }));
+  } else if (drop.dirs.length) choose(drop.dirs[0]);
+  else toast(dropMessage(drop), true);
+}, { highlight: document.body });
 $('#reset').onclick = () => crop.reset();
 $('#aspect').onchange = () => { const [a, b] = $('#aspect').value.split(':').map(Number); crop.setAspect(a && b ? a / b : null); };
 for (const id of ['cx', 'cy', 'cw', 'ch']) $('#' + id).addEventListener('change', () => {
@@ -70,9 +82,15 @@ async function load(mf) {
   state.mf = mf; state.info = null; state.outEdited = false;
   $('#fname').textContent = mf.name;
   $('#finfo').textContent = '';
+  $('#empty').classList.add('hidden');
   crop.show(false);
   const info = await scrub.setFile(mf);
-  if (!info?.video) { toast('No video stream found', true); return; }
+  if (!info?.video) {
+    if (info) toast('No video stream found', true); // setFile already reported a file it could not read
+    $('#empty').classList.remove('hidden');
+    refresh();
+    return;
+  }
   state.info = info;
   $('#finfo').textContent = `${codecSummary(info)} · ${fmtTime(info.duration, false)}`;
   crop.setNatural(info.video.width, info.video.height);

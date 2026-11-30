@@ -201,16 +201,18 @@ export function downloadBlob(blob, name) {
 
 /* Button + progress bar that drives one export function. `run` receives ({onProgress, ctl}) and returns [blob, filename]. */
 export class ExportButton {
-  constructor(container, { label = 'Export in browser', run }) {
+  constructor(container, { label = 'Export in browser', run, primary = false, statusFirst = false }) {
     this.run = run;
-    this.btn = el('button', { class: 'btn', onclick: () => this.start(), title: 'Decode and encode inside this browser with WebCodecs, then download. No server or ffmpeg needed.' }, label);
+    this.btn = el('button', { class: primary ? 'btn primary' : 'btn', onclick: () => this.start(), title: 'Decode and encode inside this browser with WebCodecs, then download. No server or ffmpeg needed.' }, label);
     this.cancelBtn = el('button', { class: 'btn sm danger hidden', onclick: () => this.ctl?.cancel?.() }, 'cancel');
     this.bar = el('div', { class: 'progress hidden', style: { width: '160px' } }, el('i'));
-    this.msg = el('span', { class: 'small muted' });
-    this.root = el('span', { class: 'row', style: { gap: '8px' } }, this.btn, this.cancelBtn, this.bar, this.msg);
+    this.msg = el('span', { class: 'small muted export-msg' });
+    const parts = [this.btn, this.cancelBtn, this.bar, this.msg];
+    this.root = el('span', { class: 'row', style: { gap: '8px' } }, statusFirst ? parts.reverse() : parts);
     container.append(this.root);
-    if (!browserExportSupported()) { this.btn.disabled = true; this.msg.textContent = 'This browser has no WebCodecs (use Chrome or Edge).'; }
+    if (!browserExportSupported()) { this.btn.disabled = true; this.say('This browser has no WebCodecs (use Chrome or Edge).'); }
   }
+  say(text) { this.msg.textContent = text; this.msg.title = text; }
   set enabled(v) { if (browserExportSupported()) this.btn.disabled = !v; }
   async start() {
     this.ctl = {};
@@ -218,11 +220,11 @@ export class ExportButton {
     this.cancelBtn.classList.remove('hidden');
     this.bar.classList.remove('hidden');
     this.bar.className = 'progress';
-    this.msg.textContent = 'starting…';
+    this.say('starting…');
     const t0 = performance.now();
     try {
       const res = await this.run({
-        onProgress: (p, note = '') => { this.bar.firstChild.style.width = `${Math.round(p * 100)}%`; this.msg.textContent = `${Math.round(p * 100)}% ${note}`; },
+        onProgress: (p, note = '') => { this.bar.firstChild.style.width = `${Math.round(p * 100)}%`; this.say(`${Math.round(p * 100)}% ${note}`); },
         ctl: this.ctl,
       });
       this.bar.classList.add('done');
@@ -230,11 +232,11 @@ export class ExportButton {
       if (Array.isArray(res)) {
         const [blob, name] = res;
         downloadBlob(blob, name);
-        this.msg.textContent = `done in ${secs}s · ${(blob.size / 1048576).toFixed(1)} MB → ${name}`;
-      } else this.msg.textContent = `${res} (${secs}s)`;
+        this.say(`done in ${secs}s · ${(blob.size / 1048576).toFixed(1)} MB → ${name}`);
+      } else this.say(`${res} (${secs}s)`);
     } catch (e) {
       this.bar.classList.add('failed');
-      this.msg.textContent = e.message;
+      this.say(e.message);
       toast(e.message, true);
     } finally {
       this.btn.disabled = false;

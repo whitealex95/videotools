@@ -11,6 +11,8 @@ Live page: https://jhkim.me/videotools/
 | **Side by side** | Crop, resize and place two videos on one canvas, with start offsets and labels. |
 | **Sync** | Play two recordings together and tune the offset frame by frame. Sends the result to Side by side. |
 
+**Choosing files.** "Choose video…" opens a file browser inside the page, so the system file dialog is not needed. It lists the job server's folders (when the server runs) and local folders you add under "This computer". Add a local folder once with "Add folder…", or drag a folder onto the browser, and the page remembers it (Chrome and Edge only). You can also drop video files on the browser, or on the whole Crop page. "System dialog…" still opens the operating system dialog.
+
 Each tool can produce the result in three ways:
 
 1. **Export in browser.** Decodes and encodes inside the browser with WebCodecs (through the [mediabunny](https://mediabunny.dev) library) and downloads the file. No server, no ffmpeg. Works for local files and for server files. Limits: the browser must be able to decode the input (Chrome on Linux cannot decode 10-bit HDR HEVC from iPhones, for example), audio is AAC where the browser has an encoder and Opus otherwise, and HDR to SDR colors are the browser's. Chrome asks once for permission to download several files when you export a batch.

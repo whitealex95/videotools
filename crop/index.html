@@ -6,15 +6,16 @@
 <title>Crop · videotools</title>
 <link rel="stylesheet" href="../assets/style.css">
 </head>
-<body>
+<body data-drop="Drop the video to crop it">
 <main class="page">
-  <div class="page-head"><h1>Crop</h1><span class="muted">cut out a region, optionally trim in time</span></div>
+  <div class="page-head"><h1>Crop</h1><span class="muted">cut out a region, optionally trim in time</span><div class="page-actions" id="actions"></div></div>
   <div class="grid-sb">
     <div class="card">
       <div class="row between" style="margin-bottom:10px">
         <div class="row"><button id="pick" class="btn primary">Choose video…</button><span id="fname" class="mono small"></span></div>
         <span id="finfo" class="small muted"></span>
       </div>
+      <div id="empty" class="dropzone big">Drop a video here<div class="small" style="margin-top:6px">or click to choose one</div></div>
       <div id="scrub"></div>
       <div class="small muted" style="margin-top:8px">Drag on the frame to draw a box. Drag inside the box to move it, drag a handle to resize. Values snap to even pixels (required by most encoders).</div>
     </div>

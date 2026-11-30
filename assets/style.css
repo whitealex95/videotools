@@ -36,6 +36,8 @@ code, pre, .mono { font-family: var(--mono); font-size: 12.5px; }
 
 .page { max-width: 1480px; margin: 0 auto; padding: 18px; }
 .page-head { display: flex; align-items: baseline; gap: 14px; margin-bottom: 14px; flex-wrap: wrap; }
+.page-head .page-actions { margin-left: auto; align-self: center; display: flex; align-items: center; gap: 8px; }
+.export-msg { max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 14px; margin-bottom: 14px; }
 .card.tight { padding: 10px 12px; }
 .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
@@ -107,7 +109,7 @@ dialog .dlg-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 
 .picker { width: 760px; }
 .picker .crumbs { display: flex; gap: 6px; align-items: center; margin-bottom: 8px; flex-wrap: wrap; }
 .picker .crumbs input { flex: 1; }
-.picker .lists { display: grid; grid-template-columns: 240px 1fr; gap: 10px; height: 420px; }
+.picker .lists { display: grid; grid-template-columns: 220px 1fr; gap: 10px; height: 420px; position: relative; }
 .picker .list { border: 1px solid var(--border); border-radius: 8px; overflow: auto; background: var(--bg); }
 .picker .item { display: flex; align-items: center; gap: 8px; padding: 5px 10px; cursor: pointer; border-bottom: 1px solid #1c2028; font-size: 13px; }
 .picker .item:hover { background: var(--panel2); }
@@ -115,9 +117,22 @@ dialog .dlg-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 
 .picker .item .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .picker .item .size { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .picker .empty { padding: 20px; color: var(--muted); text-align: center; }
+.picker .empty p { margin: 0 0 12px; }
+.picker .places .section { padding: 10px 10px 4px; font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.picker .places .item { border-bottom: none; }
+.picker .places .item.active { background: #22304a; }
+.picker .places .item.add { color: var(--accent); }
+.picker .places .empty { padding: 6px 10px; text-align: left; }
+.picker .item .forget { background: none; border: none; color: var(--muted); cursor: pointer; padding: 0 2px; font-size: 11px; visibility: hidden; }
+.picker .item:hover .forget { visibility: visible; }
+.picker .item .forget:hover { color: var(--err); }
+.picker.drop-over .lists::after { content: "Drop videos or a folder"; position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; border: 2px dashed var(--accent); border-radius: 8px; background: rgba(15,17,21,.8); font-size: 16px; pointer-events: none; }
 
 .dropzone { border: 1px dashed var(--border); border-radius: 10px; padding: 24px; text-align: center; color: var(--muted); }
-.dropzone.over { border-color: var(--accent); color: var(--text); background: #1a2232; }
+.dropzone.drop-over { border-color: var(--accent); color: var(--text); background: #1a2232; }
+.dropzone.big { padding: 70px 24px; font-size: 15px; cursor: pointer; }
+.dropzone.big:hover { border-color: var(--accent); color: var(--text); }
+body.drop-over::after { content: attr(data-drop); position: fixed; inset: 10px; z-index: 45; display: flex; align-items: center; justify-content: center; border: 2px dashed var(--accent); border-radius: 14px; background: rgba(15,17,21,.8); color: var(--text); font-size: 18px; pointer-events: none; }
 
 .frame-wrap { position: relative; display: inline-block; max-width: 100%; line-height: 0; background: #000; border-radius: 6px; overflow: hidden; user-select: none; touch-action: none; }
 .frame-wrap img { max-width: 100%; display: block; }

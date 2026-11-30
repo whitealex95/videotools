@@ -17,7 +17,8 @@ cmd.getPrelude = () => {
 cmd.getJobs = () => ready().filter(r => r.mf.isServer).map(r => ({
   label: r.mf.name, args: buildArgs(r), output: outPath(r), duration: r.info.duration, meta: { id: r.mf.id },
 }));
-const exp = new ExportButton(cmd.actions, {
+const exp = new ExportButton($('#actions'), {
+  primary: true, statusFirst: true,
   label: 'Export all in browser',
   run: async ({ onProgress, ctl }) => {
     const list = ready();
@@ -44,6 +45,7 @@ const exp = new ExportButton(cmd.actions, {
   },
 });
 exp.enabled = false;
+cmd.placeRunButton(exp.btn);
 
 cmd.onRun = (ids, jobs) => {
   jobs.forEach((j, i) => { const r = rows.find(x => x.mf.id === j.meta.id); if (r) { r.jobId = ids[i]; r.exists = false; } });

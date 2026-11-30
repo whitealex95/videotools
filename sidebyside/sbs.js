@@ -19,7 +19,8 @@ const cmd = new CommandPanel($('#cmd'));
 cmd.getCommands = () => (bothReady() ? [buildArgs()] : []);
 cmd.getJobs = () => (bothReady() && cards.a.mf.isServer && cards.b.mf.isServer)
   ? [{ label: `side by side: ${cards.a.mf.name} + ${cards.b.mf.name}`, args: buildArgs(), output: $('#out').value, duration: duration() }] : [];
-const exp = new ExportButton(cmd.actions, {
+const exp = new ExportButton($('#actions'), {
+  primary: true, statusFirst: true,
   run: async ({ onProgress, ctl }) => {
     const L = layout();
     const labelsOn = $('#labels').checked;
@@ -34,6 +35,7 @@ const exp = new ExportButton(cmd.actions, {
   },
 });
 exp.enabled = false;
+cmd.placeRunButton(exp.btn);
 
 for (const id of ['layout', 'size', 'gap', 'bg', 'cW', 'cH', 'aX', 'aY', 'aW', 'bX', 'bY', 'bW', 'dur', 'fps', 'audio', 'labels', 'fontsize']) {
   $('#' + id).addEventListener('input', ev => { if (id === 'layout') onLayoutChange(); else if (['cW', 'cH', 'aX', 'aY', 'aW', 'bX', 'bY', 'bW'].includes(id)) readCustomInputs(); refresh(); });
