@@ -1,6 +1,6 @@
 import { $, el, initPage, pickFiles, codecSummary, fmtTime, parseTime, CommandPanel, server, toast, MediaFile, even, clamp, debounce, loadImage, TONEMAP, round3, frameStepButtons, arrowKeyStep } from '../assets/common.js';
 import { EncodePanel, fmtSec } from '../assets/encode.js';
-import { Scrubber } from '../assets/scrubber.js';
+import { Scrubber, RATES } from '../assets/scrubber.js';
 import { CropBox } from '../assets/cropbox.js';
 import { ExportButton, exportComposite, drawLabel } from '../assets/browserexport.js';
 import { TextOverlays } from '../assets/textoverlay.js';
@@ -44,6 +44,9 @@ $('#out').addEventListener('input', () => { state.outEdited = true; cmd.refresh(
 $('#orange').addEventListener('input', () => { state.otime = $('#orange').value / 1000 * duration(); $('#otime').value = fmtTime(state.otime); seekLive(); renderPreview(); });
 $('#otime').addEventListener('change', () => { const t = parseTime($('#otime').value); if (!isNaN(t)) { state.otime = clamp(t, 0, duration()); updateOutScrub(); seekLive(); renderPreview(); } });
 $('#oplay').onclick = toggleLive;
+$('#orate').append(...RATES.map(r => el('option', { value: r }, `${r}×`)));
+$('#orate').value = '1';
+$('#orate').addEventListener('change', applyLiveRate);
 document.addEventListener('keydown', e => {
   if (e.code !== 'Space' || e.target.closest('input, select, textarea, button')) return;
   e.preventDefault();
@@ -52,6 +55,9 @@ document.addEventListener('keydown', e => {
 
 // ---------- combined playback: both card videos play together and are drawn on the canvas ----------
 const live = { on: false };
+
+/* The combined preview drives both cards at one speed. */
+function applyLiveRate() { for (const c of [cards.a, cards.b]) c.scrub.setRate(+$('#orate').value); }
 
 async function toggleLive() {
   if (live.on) { stopLive(); return; }
@@ -63,6 +69,7 @@ async function toggleLive() {
   try {
     await Promise.all([cards.a.scrub.prime(cards.a.start + state.otime), cards.b.scrub.prime(cards.b.start + state.otime)]);
     const audio = $('#audio').value;
+    applyLiveRate();
     live.on = true;
     btn.textContent = '❚❚';
     await Promise.all([cards.a.scrub.play(cards.a.start + D, { onTick: liveTick }), cards.b.scrub.play(cards.b.start + D)]);

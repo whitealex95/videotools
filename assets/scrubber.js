@@ -2,6 +2,8 @@ import { el, clamp, fmtTime, parseTime, debounce, toast, proxyUrl } from './comm
 
 /* Frame preview with a time slider. Frames come from MediaFile.frame(), so it works for files the browser cannot play.
    Playback uses a <video> element laid over the frame image, with a server-made proxy as a fallback. */
+export const RATES = [0.25, 0.5, 1, 1.5, 2, 4];
+
 export class Scrubber {
   constructor(container, { width = 640, onTime = null, onFrame = null, showControls = true } = {}) {
     this.width = width;
@@ -12,6 +14,7 @@ export class Scrubber {
     this.time = 0;
     this.fps = 30;
     this.playing = false;
+    this.rate = 1;
     this.onStop = null;
     this.img = el('img', { alt: '' });
     this.video = el('video', { muted: true, playsinline: true, preload: 'auto' });
@@ -21,7 +24,11 @@ export class Scrubber {
     this.range = el('input', { type: 'range', min: 0, max: 1000, step: 1, value: 0, disabled: true });
     this.timeInput = el('input', { type: 'text', class: 'mono w-s', value: '0:00.000', title: 'time (m:ss.mmm or seconds)' });
     this.timeLabel = el('span', { class: 'time muted' });
-    this.playBtn = el('button', { class: 'btn sm play', title: 'play / pause (plays the marked range when one is set)', onclick: () => this.togglePlay() }, '▶');
+    this.playBtn = el('button', { class: 'btn sm play', title: 'play / pause from the current position (stops at the END mark when one is ahead)', onclick: () => this.togglePlay() }, '▶');
+    this.startBtn = el('button', { class: 'btn sm', title: 'jump to the START mark', disabled: true, onclick: () => { if (this._range) this.seek(this._range.start, { immediate: true }); } }, '⏮');
+    this.rateSel = el('select', { class: 'rate', title: 'playback speed' }, RATES.map(r => el('option', { value: r }, `${r}×`)));
+    this.rateSel.value = '1';
+    this.rateSel.addEventListener('change', () => this.setRate(+this.rateSel.value));
     this.range.addEventListener('input', () => this.seek(this.range.value / 1000 * this.duration, { fromSlider: true }));
     this.timeInput.addEventListener('change', () => {
       const t = parseTime(this.timeInput.value);
@@ -33,7 +40,7 @@ export class Scrubber {
     // The band lives on a track inset by half the slider thumb, so 0% and 100% line up with the thumb's end positions.
     this.bandTrack = el('div', { class: 'range-band-track' }, this.band);
     this.rangeWrap = el('div', { class: 'range-wrap' }, this.bandTrack, this.range);
-    this.controls = el('div', { class: 'controls' }, this.playBtn, step(-10), step(-1), this.timeInput, step(1), step(10), this.rangeWrap, this.timeLabel);
+    this.controls = el('div', { class: 'controls' }, this.playBtn, this.startBtn, this.rateSel, step(-10), step(-1), this.timeInput, step(1), step(10), this.rangeWrap, this.timeLabel);
     this._range = null;
     this.root = el('div', { class: 'scrubber' }, this.wrap, showControls && this.controls);
     container.append(this.root);
@@ -84,6 +91,7 @@ export class Scrubber {
 
   _renderRange() {
     const r = this._range;
+    this.startBtn.disabled = !r;
     if (!r || !this.duration) { this.band.classList.add('hidden'); return; }
     const a = clamp(r.start / this.duration, 0, 1), b = clamp((r.end ?? this.duration) / this.duration, 0, 1);
     this.band.classList.remove('hidden');
@@ -94,6 +102,13 @@ export class Scrubber {
   }
 
   // ---------- playback ----------
+
+  /* Playback speed (1 = normal). Applies right away when playing. */
+  setRate(rate) {
+    this.rate = rate;
+    this.rateSel.value = String(rate);
+    this.video.playbackRate = rate;
+  }
 
   /* Resolves with the <video> once it can play this file, making a proxy when the browser cannot decode it. */
   ensureVideo() {
@@ -135,6 +150,7 @@ export class Scrubber {
     this.playing = true;
     this.playBtn.textContent = '❚❚';
     this.video.muted = true;
+    v.playbackRate = this.rate; // loading a new source resets it
     await v.play().catch(e => { this.stop(); throw e; });
     const tick = () => {
       if (!this.playing) return;
@@ -166,9 +182,10 @@ export class Scrubber {
   async togglePlay() {
     if (this.playing) { this.stop(); return; }
     if (!this.info) return;
-    const r = this._range;
-    const until = r ? (r.end ?? this.duration) : this.duration;
-    const from = r && (this.time < r.start || this.time >= until - 0.02) ? r.start : (this.time >= this.duration - 0.02 ? 0 : this.time);
+    // Always from the current position. A marked range only sets where to stop, when its end is still ahead.
+    const from = this.time >= this.duration - 0.02 ? 0 : this.time;
+    const rangeEnd = this._range ? (this._range.end ?? this.duration) : this.duration;
+    const until = from < rangeEnd - 0.02 ? rangeEnd : this.duration;
     this.playBtn.disabled = true;
     try {
       await this.prime(from);

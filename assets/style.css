@@ -150,6 +150,7 @@ body.drop-over::after { content: attr(data-drop); position: fixed; inset: 10px; 
 .scrubber .controls { display: flex; align-items: center; gap: 6px; margin-top: 12px; }
 .scrubber .time { font-family: var(--mono); font-size: 12px; min-width: 150px; }
 .scrubber input[type=range] { flex: 1; }
+.scrubber select.rate { padding: 3px 4px; font-size: 12px; width: auto; }
 .range-wrap { position: relative; flex: 1; display: flex; align-items: center; min-width: 0; }
 .range-wrap input[type=range] { width: 100%; position: relative; z-index: 1; }
 .range-band-track { position: absolute; left: 8px; right: 8px; top: 0; bottom: 0; pointer-events: none; }
