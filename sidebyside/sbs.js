@@ -26,12 +26,13 @@ const exp = new ExportButton($('#actions'), {
     const labelsOn = $('#labels').checked;
     const layer = (card, r, d) => ({ mf: card.mf, start: card.start, crop: r, dest: d, label: labelsOn ? card.label.trim() : '' });
     const audio = $('#audio').value;
+    const name = $('#out').value.split('/').pop(); // read before the await: the page may be edited while this runs
     const blob = await exportComposite({
       layers: [layer(cards.a, L.ra, L.pa), layer(cards.b, L.rb, L.pb)], W: L.W, H: L.H, fps: fps(), duration: duration(),
       bg: $('#bg').value, fontSize: Math.max(8, +$('#fontsize').value || 36), texts: texts.active(), audioFrom: audio === 'a' ? 0 : audio === 'b' ? 1 : null,
       enc, onProgress, ctl,
     });
-    return [blob, $('#out').value.split('/').pop()];
+    return [blob, name];
   },
 });
 exp.enabled = false;

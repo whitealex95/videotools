@@ -23,7 +23,9 @@ cmd.getJobs = () => state.info && state.mf.isServer ? [{ label: `crop ${state.mf
 const exp = new ExportButton($('#actions'), {
   primary: true, statusFirst: true,
   run: async ({ onProgress, ctl }) => {
+    // Everything is read here, before the first await, so the page can be edited (or another video opened) while this runs.
     const rect = crop.isFull() ? null : crop.getRect();
+    const name = $('#out').value.split('/').pop();
     let blob;
     if (texts.active().length) {
       const S = outputSize();
@@ -36,7 +38,7 @@ const exp = new ExportButton($('#actions'), {
     } else {
       blob = await exportSingle({ mf: state.mf, enc, crop: rect, ss: trimStart(), duration: trimDuration(), onProgress, ctl });
     }
-    return [blob, $('#out').value.split('/').pop()];
+    return [blob, name];
   },
 });
 exp.enabled = false;

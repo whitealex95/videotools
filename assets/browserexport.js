@@ -49,8 +49,8 @@ function codecFor(encoder) {
 
 /* One input to one output: crop, resize, fps, trim, re-encode. Mirrors EncodePanel.buildArgs for the browser. */
 export async function exportSingle({ mf, enc, crop = null, ss = null, duration = null, onProgress = null, ctl = null }) {
+  const o = enc.opts; // read before the first await: the page may be edited while the export runs
   const { M, input, video, audio } = await openInput(mf);
-  const o = enc.opts;
   const output = outputFor(M, o.container);
   const videoOpts = { codec: codecFor(o.encoder), quality: qualityFor(M, o.quality) };
   if (crop) videoOpts.crop = { left: crop.x, top: crop.y, width: crop.w, height: crop.h };
@@ -106,9 +106,9 @@ class FrameCursor {
 
 /* Several inputs composed on one canvas: the browser version of the side-by-side filter graph. */
 export async function exportComposite({ layers, W, H, fps, duration, bg = '#000000', fontSize = 36, texts = [], audioFrom = null, enc, onProgress = null, ctl = null }) {
+  const o = enc.opts; // read before the first await: the page may be edited while the export runs
   const M = await mb();
   const opened = await Promise.all(layers.map(l => openInput(l.mf)));
-  const o = enc.opts;
   const output = outputFor(M, o.container);
   const canvas = new OffscreenCanvas(W, H);
   const ctx = canvas.getContext('2d');
@@ -213,8 +213,11 @@ export class ExportButton {
     if (!browserExportSupported()) { this.btn.disabled = true; this.say('This browser has no WebCodecs (use Chrome or Edge).'); }
   }
   say(text) { this.msg.textContent = text; this.msg.title = text; }
-  set enabled(v) { if (browserExportSupported()) this.btn.disabled = !v; }
+  /* While an export runs the button stays off; the last value asked for applies when it ends. */
+  set enabled(v) { this._enabled = v; if (browserExportSupported() && !this.running) this.btn.disabled = !v; }
   async start() {
+    if (this.running) return;
+    this.running = true;
     this.ctl = {};
     this.btn.disabled = true;
     this.cancelBtn.classList.remove('hidden');
@@ -239,7 +242,8 @@ export class ExportButton {
       this.say(e.message);
       toast(e.message, true);
     } finally {
-      this.btn.disabled = false;
+      this.running = false;
+      this.btn.disabled = this._enabled === false;
       this.cancelBtn.classList.add('hidden');
     }
   }

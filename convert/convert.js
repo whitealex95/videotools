@@ -21,7 +21,10 @@ const exp = new ExportButton($('#actions'), {
   primary: true, statusFirst: true,
   label: 'Export all in browser',
   run: async ({ onProgress, ctl }) => {
+    // Settings and names are fixed here, so the list and the encoding can be edited while the batch runs.
     const list = ready();
+    const names = new Map(list.map(r => [r, outName(r)]));
+    const fixed = { opts: enc.opts };
     let done = 0, failed = 0;
     for (const r of list) {
       if (ctl.cancelled) break;
@@ -30,8 +33,8 @@ const exp = new ExportButton($('#actions'), {
       const sub = {};
       ctl.cancel = () => { ctl.cancelled = true; sub.cancel?.(); };
       try {
-        const blob = await exportSingle({ mf: r.mf, enc, onProgress: p => onProgress((done + p) / list.length, `${r.mf.name}`), ctl: sub });
-        downloadBlob(blob, outName(r));
+        const blob = await exportSingle({ mf: r.mf, enc: fixed, onProgress: p => onProgress((done + p) / list.length, `${r.mf.name}`), ctl: sub });
+        downloadBlob(blob, names.get(r));
         r.browserStatus = 'downloaded';
       } catch (e) {
         r.browserStatus = `failed: ${e.message}`;
