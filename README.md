@@ -11,7 +11,7 @@ Live page: https://jhkim.me/videotools/
 | **Side by side** | Crop, resize and place two videos on one canvas, with start offsets and labels. |
 | **Sync** | Play two recordings together and tune the offset frame by frame. Sends the result to Side by side. |
 
-**Choosing files.** "Choose video…" opens a file browser inside the page, so the system file dialog is not needed. It lists the job server's folders (when the server runs) and local folders you add under "This computer". Add a local folder once with "Add folder…", or drag a folder onto the browser, and the page remembers it (Chrome and Edge only). You can also drop video files on the browser, or on the whole Crop page. "System dialog…" still opens the operating system dialog.
+**Choosing files.** "Choose video…" opens a file browser inside the page, so the system file dialog is not needed. It lists the job server's folders (when the server runs) and local folders you add under "This computer". Add a local folder once with "Add folder…", or drag a folder onto the browser, and the page remembers it (Chrome and Edge only). You can also drop video files on the browser, on the whole Crop page, or on Side by side. On Side by side, drop on card A or B to load that side, or anywhere else to fill the empty sides (two files fill A and B). "System dialog…" still opens the operating system dialog.
 
 Each tool can produce the result in three ways:
 

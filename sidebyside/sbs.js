@@ -1,4 +1,4 @@
-import { $, el, initPage, pickFiles, codecSummary, fmtTime, parseTime, CommandPanel, server, toast, MediaFile, even, clamp, debounce, loadImage, TONEMAP, round3, frameStepButtons, arrowKeyStep } from '../assets/common.js';
+import { $, el, initPage, pickFiles, dropTarget, dropMessage, codecSummary, fmtTime, parseTime, CommandPanel, server, toast, MediaFile, even, clamp, debounce, loadImage, TONEMAP, round3, frameStepButtons, arrowKeyStep } from '../assets/common.js';
 import { EncodePanel, fmtSec } from '../assets/encode.js';
 import { Scrubber, RATES } from '../assets/scrubber.js';
 import { CropBox } from '../assets/cropbox.js';
@@ -53,6 +53,20 @@ document.addEventListener('keydown', e => {
   e.preventDefault();
   toggleLive();
 });
+dropTarget(document, drop => onDrop(drop), { highlight: document.body });
+
+/* On a card the first file goes to that card. Elsewhere one file fills the next empty side and two fill A and B.
+   A second file always goes to the other side. */
+function onDrop(drop, card = null) {
+  if (!drop.files.length && !drop.dirs.length) { toast(dropMessage(drop), true); return; }
+  card ??= drop.files.length > 1 ? cards.a : [cards.a, cards.b].find(c => !c.info);
+  if (!card) { toast('Both sides have a video. Drop on A or B to replace one.'); return; }
+  const [f1, f2] = drop.files;
+  if (!f1) { card.choose(drop.dirs[0]); return; }
+  loadCard(card, new MediaFile({ file: f1 }));
+  if (f2) loadCard(card === cards.a ? cards.b : cards.a, new MediaFile({ file: f2 }));
+  if (drop.files.length > 2) toast(`Side by side takes two videos. Opened ${f1.name} and ${f2.name}.`);
+}
 
 // ---------- combined playback: both card videos play together and are drawn on the canvas ----------
 const live = { on: false };
@@ -109,18 +123,22 @@ function stopLive() {
 
 function makeCard(key, title) {
   const card = { key, mf: null, info: null, start: 0, end: null, label: '' };
-  const root = el('div', { class: 'card vidcard' });
+  const root = el('div', { class: 'card vidcard', 'data-drop': `Drop the video for ${title}` });
   card.nameEl = el('span', { class: 'mono small' });
   card.infoEl = el('span', { class: 'small muted' });
   card.startEl = el('input', { type: 'text', class: 'mono w-s', value: '0' });
   card.endEl = el('input', { type: 'text', class: 'mono w-s', placeholder: 'end' });
   card.labelEl = el('input', { type: 'text', class: 'w-m', placeholder: title === 'A' ? 'e.g. Ours' : 'e.g. Baseline' });
   card.cropEls = ['x', 'y', 'w', 'h'].map(k => el('input', { type: 'number', class: 'w-s', step: 2, min: 0, title: k }));
+  card.choose = async (startDir = null) => { const [mf] = await pickFiles({ title: `Choose video ${title}`, startDir }); if (mf) loadCard(card, mf); };
+  card.emptyEl = el('div', { class: 'dropzone big', style: { marginBottom: '8px' }, onclick: () => card.choose() },
+    `Drop video ${title} here`, el('div', { class: 'small', style: { marginTop: '6px' } }, 'or click to choose one'));
   const scrubHost = el('div');
   root.append(
     el('div', { class: 'row between', style: { marginBottom: '8px' } },
-      el('div', { class: 'row' }, el('b', {}, title), el('button', { class: 'btn primary sm', onclick: async () => { const [mf] = await pickFiles({ title: `Choose video ${title}` }); if (mf) loadCard(card, mf); } }, 'Choose…'), card.nameEl),
+      el('div', { class: 'row' }, el('b', {}, title), el('button', { class: 'btn primary sm', onclick: () => card.choose() }, 'Choose…'), card.nameEl),
       card.infoEl),
+    card.emptyEl,
     scrubHost,
     el('div', { class: 'row', style: { marginTop: '8px' } },
       el('label', { class: 'field' }, el('span', {}, 'Start'), el('div', { class: 'row', style: { gap: '4px' } }, card.startEl,
@@ -144,6 +162,7 @@ function makeCard(key, title) {
   arrowKeyStep(card.endEl, n => nudge(card, 'end', n));
   card.labelEl.addEventListener('input', () => { card.label = card.labelEl.value; refresh(); });
   card.cropEls.forEach(i => i.addEventListener('change', () => card.crop.setRect({ x: +card.cropEls[0].value, y: +card.cropEls[1].value, w: +card.cropEls[2].value, h: +card.cropEls[3].value })));
+  dropTarget(root, drop => onDrop(drop, card), { stop: true });
   $('#cards').append(root);
   return card;
 }
@@ -184,9 +203,15 @@ async function loadCard(card, mf, { start = null } = {}) {
   card.end = null; card.endEl.value = '';
   card.nameEl.textContent = mf.name;
   card.infoEl.textContent = '';
+  card.emptyEl.classList.add('hidden');
   card.crop.show(false);
   const info = await card.scrub.setFile(mf, { time: start || 0 });
-  if (!info?.video) { toast(`${mf.name}: no video stream`, true); return; }
+  if (!info?.video) {
+    if (info) toast(`${mf.name}: no video stream`, true); // setFile already reported a file it could not read
+    card.emptyEl.classList.remove('hidden');
+    refresh();
+    return;
+  }
   card.info = info;
   card.infoEl.textContent = `${codecSummary(info)} · ${fmtTime(info.duration, false)}`;
   card.crop.setNatural(info.video.width, info.video.height);
