@@ -8,7 +8,7 @@
 </head>
 <body data-drop="Drop the video to crop it">
 <main class="page">
-  <div class="page-head"><h1>Crop</h1><span class="muted">cut out a region, optionally trim in time</span><div class="page-actions" id="actions"></div></div>
+  <div class="page-head"><h1>Crop</h1><span class="muted">cut out a region, optionally trim in time and change speed</span><div class="page-actions" id="actions"></div></div>
   <div class="grid-sb">
     <div class="card">
       <div class="row between" style="margin-bottom:10px">
@@ -40,6 +40,12 @@
           <label class="field"><span>End</span><div class="row" style="gap:4px"><input type="text" id="tend" class="mono w-s" placeholder="end"><button class="btn sm" id="setend" title="use the current frame">here</button></div></label>
           <button id="cleartrim" class="btn sm" style="align-self:flex-end">Clear</button>
         </div>
+      </div>
+      <div class="card">
+        <div class="row between"><h2 style="margin:0">Speed</h2><button id="addSpeed" class="btn sm">+ Add speed change</button></div>
+        <div id="speeds" class="stack" style="margin-top:8px"></div>
+        <div class="small muted" style="margin-top:6px">Times are in the source video. Parts outside these ranges play at 1×.</div>
+        <div id="speednote" class="small" style="color:var(--warn);margin-top:4px"></div>
       </div>
       <div class="card">
         <div class="row between"><h2 style="margin:0">Text</h2><button id="addText" class="btn sm">+ Add text</button></div>

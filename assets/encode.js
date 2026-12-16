@@ -132,19 +132,20 @@ export class EncodePanel {
   }
 
   /* Full ffmpeg argument list (after "ffmpeg") for one input to one output. */
-  buildArgs({ input, output, info, vf = [], vfAfter = [], ss = null, duration = null }) {
+  buildArgs({ input, output, info, vf = [], vfAfter = [], ss = null, duration = null, audio = true }) {
     const args = ['-y'];
     if (ss != null && ss > 0) args.push('-ss', fmtSec(ss));
     args.push('-i', input);
     if (duration != null && duration > 0) args.push('-t', fmtSec(duration));
-    args.push('-map', '0:v:0', '-map', '0:a:0?');
+    args.push('-map', '0:v:0');
+    if (audio) args.push('-map', '0:a:0?');
     if (this.needsVideoEncode(info, { hasFilters: vf.length + vfAfter.length > 0 })) {
       args.push('-vf', this.videoFilters(info, vf, { after: vfAfter }).join(','));
       args.push(...this.videoCodecArgs(info));
     } else {
       args.push('-c:v', 'copy');
     }
-    args.push(...this.audioArgs(info), ...this.containerArgs(), output);
+    args.push(...(audio ? this.audioArgs(info) : ['-an']), ...this.containerArgs(), output);
     return args;
   }
 }

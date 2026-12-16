@@ -104,8 +104,9 @@ class FrameCursor {
   close() { this.cur?.close(); this.next?.close(); this.gen.return?.(); }
 }
 
-/* Several inputs composed on one canvas: the browser version of the side-by-side filter graph. */
-export async function exportComposite({ layers, W, H, fps, duration, bg = '#000000', fontSize = 36, texts = [], audioFrom = null, enc, onProgress = null, ctl = null }) {
+/* Several inputs composed on one canvas: the browser version of the side-by-side filter graph.
+   duration is the source span after each layer's start. With a SpeedMap the output is speed.outDuration long and has no audio. */
+export async function exportComposite({ layers, W, H, fps, duration, speed = null, bg = '#000000', fontSize = 36, texts = [], audioFrom = null, enc, onProgress = null, ctl = null }) {
   const o = enc.opts; // read before the first await: the page may be edited while the export runs
   const M = await mb();
   const opened = await Promise.all(layers.map(l => openInput(l.mf)));
@@ -116,7 +117,7 @@ export async function exportComposite({ layers, W, H, fps, duration, bg = '#0000
   output.addVideoTrack(videoSource, { frameRate: fps });
 
   let audioSink = null, audioSource = null, audioStart = 0;
-  const aud = audioFrom != null ? opened[audioFrom].audio : null;
+  const aud = audioFrom != null && !speed ? opened[audioFrom].audio : null;
   const audioCodec = aud && await aud.canDecode() ? await audioCodecFor(M, aud) : null;
   if (aud && !audioCodec) toast('This browser cannot encode audio, exporting without sound', true);
   if (audioCodec) {
@@ -130,11 +131,11 @@ export async function exportComposite({ layers, W, H, fps, duration, bg = '#0000
   const cursors = opened.map((op, i) => new FrameCursor(new M.VideoSampleSink(op.video), layers[i].start || 0, (layers[i].start || 0) + duration + 1));
   let cancelled = false;
   if (ctl) ctl.cancel = () => { cancelled = true; };
-  const n = Math.max(1, Math.round(duration * fps));
+  const n = Math.max(1, Math.round((speed ? speed.outDuration : duration) * fps));
   try {
     for (let i = 0; i < n; i++) {
       if (cancelled) throw new Error('cancelled');
-      const t = i / fps;
+      const T = i / fps, t = speed ? speed.toSource(T) : T;
       ctx.fillStyle = bg;
       ctx.fillRect(0, 0, W, H);
       for (let k = 0; k < layers.length; k++) {
@@ -146,7 +147,7 @@ export async function exportComposite({ layers, W, H, fps, duration, bg = '#0000
         if (L.label) drawLabel(ctx, L.label, d.x, d.y, fontSize);
       }
       for (const tx of texts) drawText(ctx, tx);
-      await videoSource.add(t, 1 / fps);
+      await videoSource.add(T, 1 / fps);
       if (i % 5 === 0) onProgress?.(i / n);
     }
     if (audioSink) {

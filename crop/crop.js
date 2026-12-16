@@ -4,6 +4,7 @@ import { Scrubber } from '../assets/scrubber.js';
 import { CropBox, cropFilter } from '../assets/cropbox.js';
 import { ExportButton, exportSingle, exportComposite, textRect } from '../assets/browserexport.js';
 import { TextOverlays } from '../assets/textoverlay.js';
+import { SpeedMap, SpeedSegments, renderSpeedBands, speedNote } from '../assets/speed.js';
 
 initPage({ root: '../', active: 'crop' });
 
@@ -17,22 +18,26 @@ const textCanvas = el('canvas', { class: 'text-canvas hidden' });
 scrub.wrap.append(textCanvas);
 const tctx = textCanvas.getContext('2d');
 new ResizeObserver(() => drawTexts()).observe(scrub.wrap);
+const speeds = new SpeedSegments($('#speeds'), $('#addSpeed'), {
+  getTime: () => scrub.time, getRange: () => [rangeStart(), rangeStart() + span()], getFps: () => scrub.fps, onChange: () => refresh(),
+});
+scrub.rateAt = t => speedMap()?.rateAt(t - rangeStart()) ?? 1;
 const cmd = new CommandPanel($('#cmd'));
 cmd.getCommands = () => state.info ? [buildArgs()] : [];
-cmd.getJobs = () => state.info && state.mf.isServer ? [{ label: `crop ${state.mf.name}`, args: buildArgs(), output: $('#out').value, duration: trimDuration() ?? state.info.duration }] : [];
+cmd.getJobs = () => state.info && state.mf.isServer ? [{ label: `crop ${state.mf.name}`, args: buildArgs(), output: $('#out').value, duration: outDuration() }] : [];
 const exp = new ExportButton($('#actions'), {
   primary: true, statusFirst: true,
   run: async ({ onProgress, ctl }) => {
     // Everything is read here, before the first await, so the page can be edited (or another video opened) while this runs.
     const rect = crop.isFull() ? null : crop.getRect();
     const name = $('#out').value.split('/').pop();
+    const speed = speedMap();
     let blob;
-    if (texts.active().length) {
+    if (texts.active().length || speed) {
       const S = outputSize();
-      const ss = trimStart() || 0;
       blob = await exportComposite({
-        layers: [{ mf: state.mf, start: ss, crop: rect || { x: 0, y: 0, w: state.info.video.width, h: state.info.video.height }, dest: { x: 0, y: 0, w: S.W, h: S.H }, label: '' }],
-        W: S.W, H: S.H, fps: enc.opts.fps || state.info.video.fps || 30, duration: trimDuration() ?? Math.max(0, state.info.duration - ss),
+        layers: [{ mf: state.mf, start: rangeStart(), crop: rect || { x: 0, y: 0, w: state.info.video.width, h: state.info.video.height }, dest: { x: 0, y: 0, w: S.W, h: S.H }, label: '' }],
+        W: S.W, H: S.H, fps: outFps(), duration: span(), speed,
         texts: texts.active(), audioFrom: enc.opts.amode === 'none' ? null : 0, enc, onProgress, ctl,
       });
     } else {
@@ -118,6 +123,18 @@ function trimDuration() {
   if (isNaN(end)) return null;
   return Math.max(0, end - (trimStart() || 0));
 }
+function rangeStart() { return trimStart() || 0; }
+function span() { return trimDuration() ?? Math.max(0, (state.info?.duration || 0) - rangeStart()); }
+function outFps() { return enc.opts.fps || state.info.video.fps || 30; }
+
+/* Speed segments relative to the trim start, or null when nothing changes speed. */
+function speedMap() {
+  if (!state.info) return null;
+  const ss = rangeStart();
+  const map = new SpeedMap(speeds.active().map(s => ({ ...s, start: s.start - ss, end: s.end - ss })), span());
+  return map.identity ? null : map;
+}
+function outDuration() { return speedMap()?.outDuration ?? span(); }
 
 /* Output size in pixels after the crop and the max-width scale, as ffmpeg produces it. */
 function outputSize() {
@@ -130,7 +147,13 @@ function outputSize() {
 
 function buildArgs() {
   const vf = crop.isFull() ? [] : [cropFilter(crop.getRect())];
-  return enc.buildArgs({ input: state.mf.inputArg, output: $('#out').value, info: state.info, vf, vfAfter: texts.filters(), ss: trimStart(), duration: trimDuration() });
+  const speed = speedMap();
+  // after setpts the frames are uneven in time, so resample to a constant rate unless the encode panel already does
+  if (speed) vf.push(speed.setpts(), ...(enc.opts.fps ? [] : [`fps=${outFps()}`]));
+  return enc.buildArgs({
+    input: state.mf.inputArg, output: $('#out').value, info: state.info, vf, vfAfter: texts.filters(), ss: trimStart(),
+    duration: speed ? speed.outDuration : trimDuration(), audio: !speed,
+  });
 }
 
 /* Draws the texts on a canvas laid over the crop region, scaled from output pixels to screen pixels. */
@@ -184,12 +207,15 @@ for (const ev of ['pointerup', 'pointercancel']) scrub.wrap.addEventListener(ev,
 
 function refresh() {
   const note = $('#encnote');
-  const hasFilters = !crop.isFull() || texts.active().length > 0;
+  const speed = speedMap();
+  const hasFilters = !crop.isFull() || texts.active().length > 0 || !!speed;
   if (state.info && hasFilters && !enc.needsVideoEncode(state.info, { hasFilters: true })) {
-    note.textContent = 'Video mode is "copy", so the crop and texts cannot be applied. Choose "always re-encode".';
+    note.textContent = 'Video mode is "copy", so the crop, texts and speed changes cannot be applied. Choose "always re-encode".';
   } else note.textContent = '';
+  $('#speednote').textContent = speedNote(speed);
   const s = trimStart() || 0, d = trimDuration();
   scrub.setRange(s || d != null ? s : null, d != null ? s + d : null);
+  renderSpeedBands(scrub.bandTrack, speeds.active(), scrub.duration);
   drawTexts();
   cmd.refresh();
   exp.enabled = !!state.info;

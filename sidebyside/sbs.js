@@ -4,6 +4,7 @@ import { Scrubber, RATES } from '../assets/scrubber.js';
 import { CropBox } from '../assets/cropbox.js';
 import { ExportButton, exportComposite, drawLabel } from '../assets/browserexport.js';
 import { TextOverlays } from '../assets/textoverlay.js';
+import { SpeedMap, SpeedSegments, renderSpeedBands, speedNote } from '../assets/speed.js';
 
 initPage({ root: '../', active: 'sidebyside' });
 
@@ -15,10 +16,11 @@ const ctx = canvas.getContext('2d');
 const enc = new EncodePanel($('#encode'), { onChange: () => { syncExt(); refresh(); } });
 const texts = new TextOverlays($('#texts'), $('#addText'), { onChange: () => refresh() });
 texts.getSize = () => layout();
+const speeds = new SpeedSegments($('#speeds'), $('#addSpeed'), { getTime: () => state.otime, getRange: () => [0, duration()], getFps: fps, onChange: () => refresh() });
 const cmd = new CommandPanel($('#cmd'));
 cmd.getCommands = () => (bothReady() ? [buildArgs()] : []);
 cmd.getJobs = () => (bothReady() && cards.a.mf.isServer && cards.b.mf.isServer)
-  ? [{ label: `side by side: ${cards.a.mf.name} + ${cards.b.mf.name}`, args: buildArgs(), output: $('#out').value, duration: duration() }] : [];
+  ? [{ label: `side by side: ${cards.a.mf.name} + ${cards.b.mf.name}`, args: buildArgs(), output: $('#out').value, duration: outDuration() }] : [];
 const exp = new ExportButton($('#actions'), {
   primary: true, statusFirst: true,
   run: async ({ onProgress, ctl }) => {
@@ -28,7 +30,7 @@ const exp = new ExportButton($('#actions'), {
     const audio = $('#audio').value;
     const name = $('#out').value.split('/').pop(); // read before the await: the page may be edited while this runs
     const blob = await exportComposite({
-      layers: [layer(cards.a, L.ra, L.pa), layer(cards.b, L.rb, L.pb)], W: L.W, H: L.H, fps: fps(), duration: duration(),
+      layers: [layer(cards.a, L.ra, L.pa), layer(cards.b, L.rb, L.pb)], W: L.W, H: L.H, fps: fps(), duration: duration(), speed: speedMap(),
       bg: $('#bg').value, fontSize: Math.max(8, +$('#fontsize').value || 36), texts: texts.active(), audioFrom: audio === 'a' ? 0 : audio === 'b' ? 1 : null,
       enc, onProgress, ctl,
     });
@@ -88,8 +90,9 @@ async function toggleLive() {
     live.on = true;
     btn.textContent = '❚❚';
     await Promise.all([cards.a.scrub.play(cards.a.start + D, { onTick: liveTick }), cards.b.scrub.play(cards.b.start + D)]);
-    cards.a.scrub.video.muted = audio !== 'a';
-    cards.b.scrub.video.muted = audio !== 'b';
+    const silent = !!speedMap();
+    cards.a.scrub.video.muted = silent || audio !== 'a';
+    cards.b.scrub.video.muted = silent || audio !== 'b';
   } catch (e) { toast(e.message, true); stopLive(); }
   finally { btn.disabled = false; }
 }
@@ -99,6 +102,7 @@ function liveTick() {
   const va = cards.a.scrub.video, vb = cards.b.scrub.video;
   const D = duration();
   state.otime = clamp(va.currentTime - cards.a.start, 0, D);
+  va.playbackRate = vb.playbackRate = clamp(cards.a.scrub.rate * (speedMap()?.rateAt(state.otime) ?? 1), 0.0625, 16);
   const tb = cards.b.start + state.otime;
   if (!vb.seeking && Math.abs(vb.currentTime - tb) > 0.06) vb.currentTime = tb;
   updateOutScrub();
@@ -292,6 +296,12 @@ function autoDuration() {
   return Math.max(0, Math.min(cardEnd(cards.a) - cards.a.start, cardEnd(cards.b) - cards.b.start));
 }
 function duration() { return +$('#dur').value || autoDuration(); }
+function speedMap() {
+  if (!bothReady()) return null;
+  const map = new SpeedMap(speeds.active(), duration());
+  return map.identity ? null : map;
+}
+function outDuration() { return speedMap()?.outDuration ?? duration(); }
 function fps() { return +$('#fps').value || Math.max(cards.a.info?.video?.fps || 0, cards.b.info?.video?.fps || 0) || 30; }
 
 const dtEsc = s => s.replace(/\\/g, '\\\\').replace(/'/g, '’').replace(/%\{/g, '% {').replace(/:/g, '\\:');
@@ -305,8 +315,11 @@ function buildArgs() {
   args.push('-i', cards.b.mf.inputArg);
   const fs = Math.max(8, +$('#fontsize').value || 36);
   const labelsOn = $('#labels').checked;
+  const speed = speedMap();
+  // each input is remapped before the overlay, so the constant-rate background picks the right source frame for each output frame
   const chain = (idx, card, r, p) => {
     const f = [`[${idx}:v]crop=${r.w}:${r.h}:${r.x}:${r.y}`];
+    if (speed) f.push(speed.setpts());
     if (card.info.video.hdr && enc.opts.tonemap !== 'off') f.push(TONEMAP);
     f.push(`scale=${p.w}:${p.h}`, 'setsar=1');
     if (labelsOn && card.label.trim()) {
@@ -324,12 +337,12 @@ function buildArgs() {
     `[t][b]overlay=${L.pb.x}:${L.pb.y}:shortest=1` + drawtexts.map(d => ',' + d).join('') + ',format=yuv420p[v]',
   ].join(';');
   args.push('-filter_complex', fc, '-map', '[v]');
-  const audio = $('#audio').value;
+  const audio = speed ? 'none' : $('#audio').value;
   if (audio === 'a') args.push('-map', '0:a:0?', ...enc.audioArgs(cards.a.info));
   else if (audio === 'b') args.push('-map', '1:a:0?', ...enc.audioArgs(cards.b.info));
   else args.push('-an');
   const hdr = cards.a.info.video.hdr || cards.b.info.video.hdr;
-  args.push('-t', fmtSec(duration()), ...enc.videoCodecArgs({ video: { hdr } }), ...enc.containerArgs(), $('#out').value);
+  args.push('-t', fmtSec(outDuration()), ...enc.videoCodecArgs({ video: { hdr } }), ...enc.containerArgs(), $('#out').value);
   return args;
 }
 
@@ -343,7 +356,10 @@ function updateOutScrub() {
 
 function refresh() {
   const L = layout();
-  $('#outsize').textContent = L ? `Output ${L.W}×${L.H} @ ${fps()} fps · ${fmtTime(duration(), false)} long (A from ${fmtTime(cards.a.start)}, B from ${fmtTime(cards.b.start)})` : 'Choose two videos.';
+  const speed = speedMap();
+  $('#outsize').textContent = L ? `Output ${L.W}×${L.H} @ ${fps()} fps · ${fmtTime(outDuration(), false)} long (A from ${fmtTime(cards.a.start)}, B from ${fmtTime(cards.b.start)})` : 'Choose two videos.';
+  $('#speednote').textContent = speedNote(speed);
+  renderSpeedBands($('#ospeed'), speeds.active(), duration());
   if ($('#layout').value === 'custom' && L) writeCustomInputs();
   for (const c of [cards.a, cards.b]) if (c.info) c.scrub.setRange(c.start, Math.min(c.start + duration(), cardEnd(c)));
   updateOutScrub();

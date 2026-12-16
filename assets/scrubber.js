@@ -16,6 +16,7 @@ export class Scrubber {
     this.playing = false;
     this.rate = 1;
     this.onStop = null;
+    this.rateAt = null;
     this.img = el('img', { alt: '' });
     this.video = el('video', { muted: true, playsinline: true, preload: 'auto' });
     this.video.muted = true;
@@ -154,6 +155,7 @@ export class Scrubber {
     await v.play().catch(e => { this.stop(); throw e; });
     const tick = () => {
       if (!this.playing) return;
+      if (this.rateAt) v.playbackRate = clamp(this.rate * this.rateAt(v.currentTime), 0.0625, 16);
       this._showTime(v.currentTime);
       onTick?.(v.currentTime);
       if (v.ended || v.currentTime >= until - 0.005) { this.stop(); return; }

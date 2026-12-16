@@ -7,11 +7,13 @@ Live page: https://jhkim.me/videotools/
 | Tool | What it does |
 |---|---|
 | **Convert** | Batch re-encode to web-safe MP4 (H.264 + AAC) for Notion, Slack, GitHub. Rename with patterns, resize, HDR → SDR, NVENC. |
-| **Crop** | Draw a box on a frame, optional time trim. |
-| **Side by side** | Crop, resize and place two videos on one canvas, with start offsets and labels. |
+| **Crop** | Draw a box on a frame, optional time trim and speed changes. |
+| **Side by side** | Crop, resize and place two videos on one canvas, with start offsets, labels and speed changes. |
 | **Sync** | Play two recordings together and tune the offset frame by frame. Sends the result to Side by side. |
 
 **Choosing files.** "Choose video…" opens a file browser inside the page, so the system file dialog is not needed. It lists the job server's folders (when the server runs) and local folders you add under "This computer". Add a local folder once with "Add folder…", or drag a folder onto the browser, and the page remembers it (Chrome and Edge only). You can also drop video files on the browser, on the whole Crop page, or on Side by side. On Side by side, drop on card A or B to load that side, or anywhere else to fill the empty sides (two files fill A and B). "System dialog…" still opens the operating system dialog.
+
+**Speed changes.** Crop and Side by side can play parts of the video faster or slower, for example 0:03 to 0:05 at 4× and 0:05 to 0:06 at 0.5×. Everything outside these ranges plays at 1×. On Crop the times are in the source video. On Side by side they are on the comparison timeline, so A and B change speed together. The play buttons preview the speed changes, multiplied by the playback speed menu next to them (a 4× range plays at 2× when the menu is 0.5×). The output has no sound while a speed change is set. The ffmpeg command uses `setpts`, and slow parts repeat frames (no frame interpolation).
 
 Each tool can produce the result in three ways:
 
