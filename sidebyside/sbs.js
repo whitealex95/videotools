@@ -4,7 +4,7 @@ import { Scrubber, RATES } from '../assets/scrubber.js';
 import { CropBox } from '../assets/cropbox.js';
 import { ExportButton, exportComposite, drawLabel } from '../assets/browserexport.js';
 import { TextOverlays } from '../assets/textoverlay.js';
-import { SpeedMap, SpeedSegments, SpeedMarkPanel, renderSpeedBands, speedNote, drawSpeedMark, speedMarkFilters, previewSpeedMark } from '../assets/speed.js';
+import { SpeedMap, SpeedSegments, SpeedMarkPanel, renderSpeedBands, speedNote, drawSpeedMark, speedMarkFilters, markSpeedAt, markSpeedAtOutput, hitSpeedMark } from '../assets/speed.js';
 
 initPage({ root: '../', active: 'sidebyside' });
 
@@ -17,7 +17,7 @@ const enc = new EncodePanel($('#encode'), { onChange: () => { syncExt(); refresh
 const texts = new TextOverlays($('#texts'), $('#addText'), { onChange: () => refresh() });
 texts.getSize = () => layout();
 const speeds = new SpeedSegments($('#speeds'), $('#addSpeed'), { getTime: () => state.otime, getRange: () => [0, duration()], getFps: fps, onChange: () => refresh() });
-const mark = new SpeedMarkPanel($('#speedmark'), { onChange: () => refresh() });
+const mark = new SpeedMarkPanel($('#speedmark'), { onChange: () => refresh(), targets: true });
 const cmd = new CommandPanel($('#cmd'));
 cmd.getCommands = () => (bothReady() ? [buildArgs()] : []);
 cmd.getJobs = () => (bothReady() && cards.a.mf.isServer && cards.b.mf.isServer)
@@ -34,7 +34,7 @@ const exp = new ExportButton($('#actions'), {
     const blob = await exportComposite({
       layers: [layer(cards.a, L.ra, L.pa), layer(cards.b, L.rb, L.pb)], W: L.W, H: L.H, fps: fps(), duration: duration(), speed,
       bg: $('#bg').value, fontSize: Math.max(8, +$('#fontsize').value || 36), texts: texts.active(), audioFrom: audio === 'a' ? 0 : audio === 'b' ? 1 : null,
-      overlay: speed && m.on ? (c, T) => { const r = speed.rateAtOutput(T); if (r !== 1) drawSpeedMark(c, L.W, L.H, m, r); } : null,
+      overlay: speed && m.on ? (c, T) => { const r = markSpeedAtOutput(m, speed, T); if (r != null) drawSpeedMark(c, m, markRects(L, m), r); } : null,
       enc, onProgress, ctl,
     });
     return [blob, name];
@@ -299,6 +299,9 @@ function autoDuration() {
   return Math.max(0, Math.min(cardEnd(cards.a) - cards.a.start, cardEnd(cards.b) - cards.b.start));
 }
 function duration() { return +$('#dur').value || autoDuration(); }
+function markRects(L, o) {
+  return { output: [{ x: 0, y: 0, w: L.W, h: L.H }], both: [L.pa, L.pb], a: [L.pa], b: [L.pb] }[o.target] || [];
+}
 function speedMap() {
   if (!bothReady()) return null;
   const map = new SpeedMap(speeds.active(), duration());
@@ -331,7 +334,7 @@ function buildArgs() {
     return f.join(',');
   };
   const bg = '0x' + $('#bg').value.replace('#', '');
-  const drawtexts = [...texts.filters(), ...speedMarkFilters(mark.opts, speed)];
+  const drawtexts = [...texts.filters(), ...speedMarkFilters(mark.opts, speed, markRects(L, mark.opts))];
   const fc = [
     chain(0, cards.a, L.ra, L.pa) + '[a]',
     chain(1, cards.b, L.rb, L.pb) + '[b]',
@@ -416,12 +419,13 @@ function drawComposite(L, srcA, srcB) {
   draw(srcA, cards.a, L.ra, L.pa);
   draw(srcB, cards.b, L.rb, L.pb);
   texts.draw(ctx);
-  previewSpeedMark(ctx, L.W, L.H, mark.opts, speedMap(), state.otime);
+  const ms = markSpeedAt(mark.opts, speedMap(), state.otime);
+  if (ms != null) drawSpeedMark(ctx, mark.opts, markRects(L, mark.opts), ms);
 }
 
 
 
-// dragging on the preview: texts in any layout, videos in custom layout
+// dragging on the preview: texts and the speed mark in any layout, videos in custom layout
 let drag = null;
 canvas.addEventListener('pointerdown', e => {
   const L = layout(); if (!L) return;
@@ -429,8 +433,10 @@ canvas.addEventListener('pointerdown', e => {
   const x = e.offsetX * k, y = e.offsetY * k;
   const hit = (p) => x >= p.x && x < p.x + p.w && y >= p.y && y < p.y + p.h;
   const t = texts.hitTest(x, y);
-  if (t) {
-    drag = { text: t, x0: x, y0: y, sx: t.x, sy: t.y };
+  const o = mark.opts;
+  drag = t ? { text: t, x0: x, y0: y, sx: t.x, sy: t.y }
+    : hitSpeedMark(texts.measureCtx, o, markRects(L, o), markSpeedAt(o, speedMap(), state.otime), x, y) ? { mark: true, x0: x, y0: y, sx: o.x, sy: o.y } : null;
+  if (drag) {
     try { canvas.setPointerCapture(e.pointerId); } catch { /* synthetic events */ }
     return;
   }
@@ -444,7 +450,8 @@ canvas.addEventListener('pointermove', e => {
   if (!drag) return;
   const k = canvas.width / canvas.clientWidth;
   const dx = e.offsetX * k - drag.x0, dy = e.offsetY * k - drag.y0;
-  if (drag.text) {
+  if (drag.mark) mark.dragTo(drag.sx, drag.sy, dx, dy);
+  else if (drag.text) {
     drag.text.x = Math.max(0, Math.round(drag.sx + dx));
     drag.text.y = Math.max(0, Math.round(drag.sy + dy));
     texts.syncRows();

@@ -4,7 +4,7 @@ import { Scrubber } from '../assets/scrubber.js';
 import { CropBox, cropFilter } from '../assets/cropbox.js';
 import { ExportButton, exportSingle, exportComposite, textRect } from '../assets/browserexport.js';
 import { TextOverlays } from '../assets/textoverlay.js';
-import { SpeedMap, SpeedSegments, SpeedMarkPanel, renderSpeedBands, speedNote, drawSpeedMark, speedMarkFilters, previewSpeedMark } from '../assets/speed.js';
+import { SpeedMap, SpeedSegments, SpeedMarkPanel, renderSpeedBands, speedNote, drawSpeedMark, speedMarkFilters, markSpeedAt, markSpeedAtOutput, hitSpeedMark } from '../assets/speed.js';
 
 initPage({ root: '../', active: 'crop' });
 
@@ -39,7 +39,7 @@ const exp = new ExportButton($('#actions'), {
     if (texts.active().length || speed) {
       const S = outputSize();
       blob = await exportComposite({
-        overlay: speed && m.on ? (ctx, T) => { const r = speed.rateAtOutput(T); if (r !== 1) drawSpeedMark(ctx, S.W, S.H, m, r); } : null,
+        overlay: speed && m.on ? (ctx, T) => { const r = markSpeedAtOutput(m, speed, T); if (r != null) drawSpeedMark(ctx, m, [fullRect(S)], r); } : null,
         layers: [{ mf: state.mf, start: rangeStart(), crop: rect || { x: 0, y: 0, w: state.info.video.width, h: state.info.video.height }, dest: { x: 0, y: 0, w: S.W, h: S.H }, label: '' }],
         W: S.W, H: S.H, fps: outFps(), duration: span(), speed,
         texts: texts.active(), audioFrom: enc.opts.amode === 'none' ? null : 0, enc, onProgress, ctl,
@@ -155,18 +155,21 @@ function buildArgs() {
   // after setpts the frames are uneven in time, so resample to a constant rate unless the encode panel already does
   if (speed) vf.push(speed.setpts(), ...(enc.opts.fps ? [] : [`fps=${outFps()}`]));
   return enc.buildArgs({
-    input: state.mf.inputArg, output: $('#out').value, info: state.info, vf, vfAfter: [...texts.filters(), ...speedMarkFilters(mark.opts, speed)], ss: trimStart(),
+    input: state.mf.inputArg, output: $('#out').value, info: state.info, vf, vfAfter: [...texts.filters(), ...speedMarkFilters(mark.opts, speed, [fullRect(outputSize())])], ss: trimStart(),
     duration: speed ? speed.outDuration : trimDuration(), audio: !speed,
   });
 }
 
 /* Draws the texts on a canvas laid over the crop region, scaled from output pixels to screen pixels. */
+const fullRect = S => ({ x: 0, y: 0, w: S.W, h: S.H });
+function markSpeedNow() { return markSpeedAt(mark.opts, speedMap(), scrub.time - rangeStart()); }
+
 function drawTexts() {
   const S = outputSize();
   const active = S ? texts.active() : [];
-  const speed = S && mark.opts.on ? speedMap() : null;
-  textCanvas.classList.toggle('hidden', !active.length && !speed);
-  if (!active.length && !speed) return;
+  const ms = S ? markSpeedNow() : null;
+  textCanvas.classList.toggle('hidden', !active.length && ms == null);
+  if (!active.length && ms == null) return;
   const r = crop.getRect(), s = crop.scale;
   Object.assign(textCanvas.style, { left: `${r.x * s}px`, top: `${r.y * s}px`, width: `${r.w * s}px`, height: `${r.h * s}px` });
   if (textCanvas.width !== S.W || textCanvas.height !== S.H) { textCanvas.width = S.W; textCanvas.height = S.H; }
@@ -180,10 +183,10 @@ function drawTexts() {
   if (moved) texts.syncRows();
   tctx.clearRect(0, 0, S.W, S.H);
   texts.draw(tctx);
-  previewSpeedMark(tctx, S.W, S.H, mark.opts, speed, scrub.time - rangeStart());
+  if (ms != null) drawSpeedMark(tctx, mark.opts, [fullRect(S)], ms);
 }
 
-// dragging a text on the frame takes priority over the crop box
+// dragging a text or the speed mark on the frame takes priority over the crop box
 let tdrag = null;
 function textPos(e) {
   const S = outputSize(); if (!S) return null;
@@ -195,18 +198,24 @@ function textPos(e) {
 scrub.wrap.addEventListener('pointerdown', e => {
   if (e.button !== 0 || textCanvas.classList.contains('hidden')) return;
   const p = textPos(e); if (!p) return;
-  const t = texts.hitTest(p.x, p.y); if (!t) return;
+  const t = texts.hitTest(p.x, p.y);
+  const o = mark.opts;
+  if (t) tdrag = { t, x0: p.x, y0: p.y, sx: t.x, sy: t.y };
+  else if (hitSpeedMark(texts.measureCtx, o, [fullRect(outputSize())], markSpeedNow(), p.x, p.y)) tdrag = { mark: true, x0: p.x, y0: p.y, sx: o.x, sy: o.y };
+  else return;
   e.stopPropagation(); e.preventDefault();
-  tdrag = { t, x0: p.x, y0: p.y, sx: t.x, sy: t.y };
   try { scrub.wrap.setPointerCapture(e.pointerId); } catch { /* synthetic events */ }
 }, true);
 scrub.wrap.addEventListener('pointermove', e => {
   if (!tdrag) return;
   e.stopPropagation();
   const p = textPos(e); if (!p) return;
-  tdrag.t.x = Math.max(0, Math.round(tdrag.sx + p.x - tdrag.x0));
-  tdrag.t.y = Math.max(0, Math.round(tdrag.sy + p.y - tdrag.y0));
-  texts.syncRows();
+  if (tdrag.mark) mark.dragTo(tdrag.sx, tdrag.sy, p.x - tdrag.x0, p.y - tdrag.y0);
+  else {
+    tdrag.t.x = Math.max(0, Math.round(tdrag.sx + p.x - tdrag.x0));
+    tdrag.t.y = Math.max(0, Math.round(tdrag.sy + p.y - tdrag.y0));
+    texts.syncRows();
+  }
   refresh();
 }, true);
 for (const ev of ['pointerup', 'pointercancel']) scrub.wrap.addEventListener(ev, e => { if (tdrag) { tdrag = null; e.stopPropagation(); } }, true);

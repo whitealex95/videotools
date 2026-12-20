@@ -40,7 +40,9 @@ export class SpeedMap {
   rateAt(t) { return this._at(t).speed; }
   /* Speed at output time T, and the output time ranges that are not 1×. */
   rateAtOutput(T) { return this._at(this.toSource(T)).speed; }
-  outRanges() { return this.pieces.filter(p => p.speed !== 1).map(p => ({ from: p.o, to: p.o + (p.b - p.a) / p.speed, speed: p.speed })); }
+  outRanges({ ones = false } = {}) {
+    return this.pieces.filter(p => ones || p.speed !== 1).map(p => ({ from: p.o, to: p.o + (p.b - p.a) / p.speed, speed: p.speed }));
+  }
   toOutput(t) { const p = this._at(t); return p.o + (t - p.a) / p.speed; }
   toSource(T) {
     let p = this.pieces[0];
@@ -67,71 +69,134 @@ export function speedNote(map) {
 
 const MARK_KEY = 'vt_speedmark';
 const MARK_POS = [['tl', 'top left'], ['tc', 'top center'], ['tr', 'top right'], ['bl', 'bottom left'], ['bc', 'bottom center'], ['br', 'bottom right']];
+const MARK_TARGETS = [['output', 'whole output'], ['both', 'A and B'], ['a', 'A only'], ['b', 'B only']];
+const MARK_DEFAULT = { on: false, target: 'output', ones: 'hide', pos: 'tr', x: 24, y: 24, size: 48, color: '#ffffff', box: false, boxColor: '#000000', boxOpacity: 50 };
 export const speedLabel = speed => `${num(speed)}×`;
 
-/* Settings for the speed mark: a text such as "4×" drawn on the output while a speed range plays.
-   Size and padding (distance from the edges) are in output pixels. */
+/* Settings for the speed mark: a text such as "4×" drawn on the output while each speed range plays.
+   x and y are the distance from the edges of the chosen position (for center, the shift from the middle), in output pixels. */
 export class SpeedMarkPanel {
-  constructor(host, { onChange = null } = {}) {
+  constructor(host, { onChange = null, targets = false } = {}) {
     let saved = {};
     try { saved = JSON.parse(localStorage.getItem(MARK_KEY) || '{}'); } catch { /* ignore */ }
-    const o = { on: false, pos: 'tr', size: 48, color: '#ffffff', pad: 24, ...saved };
+    const o = { ...MARK_DEFAULT, ...(saved.pad != null ? { x: saved.pad, y: saved.pad } : {}), ...saved };
+    const sel = opts => el('select', {}, opts.map(([v, label]) => el('option', { value: v }, label)));
+    const numIn = (min, max, title) => el('input', { type: 'number', class: 'w-s', min, max, title });
     this.f = {
       on: el('input', { type: 'checkbox' }),
-      pos: el('select', {}, MARK_POS.map(([v, label]) => el('option', { value: v }, label))),
-      size: el('input', { type: 'number', class: 'w-s', min: 8, max: 1000, title: 'font size (px)' }),
+      target: sel(MARK_TARGETS),
+      ones: sel([['hide', 'no mark'], ['show', 'show 1×']]),
+      pos: sel(MARK_POS),
+      x: numIn(-4000, 4000, 'distance from the left or right edge (px). For center, the shift from the middle.'),
+      y: numIn(-4000, 4000, 'distance from the top or bottom edge (px)'),
+      size: numIn(8, 1000, 'font size (px)'),
       color: el('input', { type: 'color', title: 'text color' }),
-      pad: el('input', { type: 'number', class: 'w-s', min: 0, max: 2000, title: 'distance from the edges (px)' }),
+      box: el('input', { type: 'checkbox' }),
+      boxColor: el('input', { type: 'color', title: 'background color' }),
+      boxOpacity: numIn(0, 100, 'background opacity (%)'),
     };
-    this.f.on.checked = !!o.on;
-    for (const k of ['pos', 'size', 'color', 'pad']) this.f[k].value = o[k];
-    for (const inp of Object.values(this.f)) inp.addEventListener('input', () => {
-      try { localStorage.setItem(MARK_KEY, JSON.stringify(this.opts)); } catch { /* ignore */ }
-      onChange?.();
-    });
-    const field = (label, input) => el('label', { class: 'field inline' }, el('span', {}, label), input);
-    host.append(el('div', { class: 'row', style: { gap: '6px 12px' } },
-      el('label', { class: 'check', title: 'show the speed of the current range on the output' }, this.f.on, ' speed mark'),
-      field('position', this.f.pos), field('size', this.f.size), field('color', this.f.color), field('padding', this.f.pad)));
+    for (const [k, inp] of Object.entries(this.f)) {
+      if (inp.type === 'checkbox') inp.checked = !!o[k]; else inp.value = o[k];
+      if (inp.tagName === 'SELECT' && !inp.value) inp.value = MARK_DEFAULT[k];
+      inp.addEventListener('input', () => { this._save(); onChange?.(); });
+    }
+    const field = (label, ...inputs) => el('label', { class: 'field inline' }, el('span', {}, label), ...inputs);
+    const check = (inp, label, title) => el('label', { class: 'check', title }, inp, ` ${label}`);
+    const row = (...items) => el('div', { class: 'row', style: { gap: '6px 12px' } }, ...items);
+    for (const k of ['x', 'y', 'size', 'boxOpacity']) this.f[k].style.width = '60px';
+    host.append(el('div', { class: 'stack', style: { gap: '6px' } },
+      row(check(this.f.on, 'speed mark', 'show the speed of the current range on the output'), field('1× parts', this.f.ones)),
+      row(targets && field('on', this.f.target), field('position', this.f.pos)),
+      row(field('x', this.f.x), field('y', this.f.y), field('size', this.f.size), field('color', this.f.color)),
+      row(check(this.f.box, 'background', 'box behind the mark, like the labels'), this.f.boxColor, field('opacity %', this.f.boxOpacity))));
   }
 
+  _save() { try { localStorage.setItem(MARK_KEY, JSON.stringify(this.opts)); } catch { /* ignore */ } }
+
   get opts() {
-    const f = this.f;
-    return { on: f.on.checked, pos: f.pos.value, size: clamp(Math.round(+f.size.value || 48), 8, 1000), color: f.color.value, pad: clamp(Math.round(+f.pad.value || 0), 0, 2000) };
+    const f = this.f, int = (v, d, lo, hi) => clamp(Math.round(Number.isFinite(+v) && v !== '' ? +v : d), lo, hi);
+    return {
+      on: f.on.checked, target: f.target.value, ones: f.ones.value, pos: f.pos.value,
+      x: int(f.x.value, 24, -4000, 4000), y: int(f.y.value, 24, -4000, 4000), size: int(f.size.value, 48, 8, 1000), color: f.color.value,
+      box: f.box.checked, boxColor: f.boxColor.value, boxOpacity: int(f.boxOpacity.value, 50, 0, 100),
+    };
+  }
+
+  /* After a drag of (dx, dy) output pixels from offsets (sx, sy). Edge positions do not go past the edge. */
+  dragTo(sx, sy, dx, dy) {
+    const pos = this.f.pos.value;
+    const x = pos[1] === 'r' ? sx - dx : sx + dx, y = pos[0] === 'b' ? sy - dy : sy + dy;
+    this.f.x.value = Math.round(pos[1] === 'c' ? x : Math.max(0, x));
+    this.f.y.value = Math.round(Math.max(0, y));
+    this._save();
   }
 }
 
-/* Draws "4×" at the chosen position so the glyphs sit `pad` pixels from the edges, as the ffmpeg filters below do. */
-export function drawSpeedMark(ctx, W, H, o, speed, alpha = 1) {
+/* Where the mark goes inside rect: the text start (x, baseline) and its box. With a background the x/y distance is to the box edge. */
+function markLayout(ctx, o, rect, speed) {
   const text = speedLabel(speed);
-  ctx.save();
-  ctx.globalAlpha = alpha;
   ctx.font = `${o.size}px sans-serif`;
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'alphabetic';
   const m = ctx.measureText(text);
-  const x = o.pos[1] === 'l' ? o.pad : o.pos[1] === 'r' ? W - m.width - o.pad : (W - m.width) / 2;
-  const y = o.pos[0] === 't' ? o.pad + m.actualBoundingBoxAscent : H - o.pad - m.actualBoundingBoxDescent;
-  ctx.fillStyle = o.color;
-  ctx.fillText(text, x, y);
+  const bw = o.box ? Math.round(o.size / 4) : 0;
+  const th = m.actualBoundingBoxAscent + m.actualBoundingBoxDescent;
+  const ix = o.x + bw, iy = o.y + bw;
+  const x = o.pos[1] === 'l' ? rect.x + ix : o.pos[1] === 'r' ? rect.x + rect.w - ix - m.width : rect.x + rect.w / 2 + o.x - m.width / 2;
+  const top = o.pos[0] === 't' ? rect.y + iy : rect.y + rect.h - iy - th;
+  return { text, x, baseline: top + m.actualBoundingBoxAscent, box: { x: x - bw, y: top - bw, w: m.width + 2 * bw, h: th + 2 * bw } };
+}
+
+const rgba = (hex, opacity) => `rgba(${[1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)).join(',')},${opacity / 100})`;
+
+export function drawSpeedMark(ctx, o, rects, speed) {
+  ctx.save();
+  for (const rect of rects) {
+    const L = markLayout(ctx, o, rect, speed);
+    if (o.box) { ctx.fillStyle = rgba(o.boxColor, o.boxOpacity); ctx.fillRect(L.box.x, L.box.y, L.box.w, L.box.h); }
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillStyle = o.color;
+    ctx.fillText(L.text, L.x, L.baseline);
+  }
   ctx.restore();
 }
 
-/* One drawtext per speed range, enabled on that range's output time. Goes after setpts, where t is output time. */
-export function speedMarkFilters(o, map) {
-  if (!o.on || !map) return [];
-  const x = o.pos[1] === 'l' ? `${o.pad}` : o.pos[1] === 'r' ? `w-tw-${o.pad}` : '(w-tw)/2';
-  const y = o.pos[0] === 't' ? `${o.pad}` : `h-th-${o.pad}`;
-  return map.outRanges().map(r => `drawtext=text='${speedLabel(r.speed)}':font=Sans:fontsize=${o.size}:fontcolor=0x${o.color.replace('#', '')}` +
-    `:x=${x}:y=${y}:enable=gte(t\\,${num(r.from)})*lt(t\\,${num(r.to)})`);
+/* Speed whose mark shows at source time t, or null when no mark shows there. */
+export function markSpeedAt(o, map, t) {
+  if (!o.on || !map || t < 0 || t >= map.span) return null;
+  const r = map.rateAt(t);
+  return r === 1 && o.ones === 'hide' ? null : r;
+}
+export function markSpeedAtOutput(o, map, T) {
+  if (!o.on || !map) return null;
+  const r = map.rateAtOutput(T);
+  return r === 1 && o.ones === 'hide' ? null : r;
 }
 
-/* Preview of the mark at one time. Outside every range the first range's mark is drawn faintly, so its place can be set. */
-export function previewSpeedMark(ctx, W, H, o, map, t) {
-  if (!o.on || !map) return;
-  const inside = t >= 0 && t < map.span && map.rateAt(t) !== 1;
-  if (inside) drawSpeedMark(ctx, W, H, o, map.rateAt(t));
-  else drawSpeedMark(ctx, W, H, o, map.outRanges()[0].speed, 0.35);
+export function hitSpeedMark(ctx, o, rects, speed, x, y) {
+  if (speed == null) return false;
+  const pad = 6;
+  return rects.some(rect => {
+    const b = markLayout(ctx, o, rect, speed).box;
+    return x >= b.x - pad && x < b.x + b.w + pad && y >= b.y - pad && y < b.y + b.h + pad;
+  });
+}
+
+/* drawtext filters, one per speed range and rect, each enabled on that range's output time. Place after setpts, where t is output time. */
+export function speedMarkFilters(o, map, rects) {
+  if (!o.on || !map) return [];
+  const bw = o.box ? Math.round(o.size / 4) : 0;
+  const ix = o.x + bw, iy = o.y + bw;
+  const style = `font=Sans:fontsize=${o.size}:fontcolor=0x${o.color.slice(1)}` + (o.box ? `:box=1:boxcolor=0x${o.boxColor.slice(1)}@${num(o.boxOpacity / 100)}:boxborderw=${bw}` : '');
+  const out = [];
+  for (const r of map.outRanges({ ones: o.ones === 'show' })) {
+    const enable = isFinite(r.to) ? `gte(t\\,${num(r.from)})*lt(t\\,${num(r.to)})` : `gte(t\\,${num(r.from)})`;
+    for (const rect of rects) {
+      const x = o.pos[1] === 'l' ? num(rect.x + ix) : o.pos[1] === 'r' ? `${num(rect.x + rect.w - ix)}-tw` : `${num(rect.x + rect.w / 2 + o.x)}-tw/2`;
+      const y = o.pos[0] === 't' ? num(rect.y + iy) : `${num(rect.y + rect.h - iy)}-th`;
+      out.push(`drawtext=text='${speedLabel(r.speed)}':${style}:x=${x}:y=${y}:enable=${enable}`);
+    }
+  }
+  return out;
 }
 
 /* Thin marks under a slider for each speed segment. segs are in the slider's own time. */
