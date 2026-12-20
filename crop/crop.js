@@ -4,7 +4,7 @@ import { Scrubber } from '../assets/scrubber.js';
 import { CropBox, cropFilter } from '../assets/cropbox.js';
 import { ExportButton, exportSingle, exportComposite, textRect } from '../assets/browserexport.js';
 import { TextOverlays } from '../assets/textoverlay.js';
-import { SpeedMap, SpeedSegments, renderSpeedBands, speedNote } from '../assets/speed.js';
+import { SpeedMap, SpeedSegments, SpeedMarkPanel, renderSpeedBands, speedNote, drawSpeedMark, speedMarkFilters, previewSpeedMark } from '../assets/speed.js';
 
 initPage({ root: '../', active: 'crop' });
 
@@ -22,6 +22,8 @@ const speeds = new SpeedSegments($('#speeds'), $('#addSpeed'), {
   getTime: () => scrub.time, getRange: () => [rangeStart(), rangeStart() + span()], getFps: () => scrub.fps, onChange: () => refresh(),
 });
 scrub.rateAt = t => speedMap()?.rateAt(t - rangeStart()) ?? 1;
+const mark = new SpeedMarkPanel($('#speedmark'), { onChange: () => refresh() });
+scrub.onTime = () => drawTexts();
 const cmd = new CommandPanel($('#cmd'));
 cmd.getCommands = () => state.info ? [buildArgs()] : [];
 cmd.getJobs = () => state.info && state.mf.isServer ? [{ label: `crop ${state.mf.name}`, args: buildArgs(), output: $('#out').value, duration: outDuration() }] : [];
@@ -32,10 +34,12 @@ const exp = new ExportButton($('#actions'), {
     const rect = crop.isFull() ? null : crop.getRect();
     const name = $('#out').value.split('/').pop();
     const speed = speedMap();
+    const m = mark.opts;
     let blob;
     if (texts.active().length || speed) {
       const S = outputSize();
       blob = await exportComposite({
+        overlay: speed && m.on ? (ctx, T) => { const r = speed.rateAtOutput(T); if (r !== 1) drawSpeedMark(ctx, S.W, S.H, m, r); } : null,
         layers: [{ mf: state.mf, start: rangeStart(), crop: rect || { x: 0, y: 0, w: state.info.video.width, h: state.info.video.height }, dest: { x: 0, y: 0, w: S.W, h: S.H }, label: '' }],
         W: S.W, H: S.H, fps: outFps(), duration: span(), speed,
         texts: texts.active(), audioFrom: enc.opts.amode === 'none' ? null : 0, enc, onProgress, ctl,
@@ -151,7 +155,7 @@ function buildArgs() {
   // after setpts the frames are uneven in time, so resample to a constant rate unless the encode panel already does
   if (speed) vf.push(speed.setpts(), ...(enc.opts.fps ? [] : [`fps=${outFps()}`]));
   return enc.buildArgs({
-    input: state.mf.inputArg, output: $('#out').value, info: state.info, vf, vfAfter: texts.filters(), ss: trimStart(),
+    input: state.mf.inputArg, output: $('#out').value, info: state.info, vf, vfAfter: [...texts.filters(), ...speedMarkFilters(mark.opts, speed)], ss: trimStart(),
     duration: speed ? speed.outDuration : trimDuration(), audio: !speed,
   });
 }
@@ -160,8 +164,9 @@ function buildArgs() {
 function drawTexts() {
   const S = outputSize();
   const active = S ? texts.active() : [];
-  textCanvas.classList.toggle('hidden', !active.length);
-  if (!active.length) return;
+  const speed = S && mark.opts.on ? speedMap() : null;
+  textCanvas.classList.toggle('hidden', !active.length && !speed);
+  if (!active.length && !speed) return;
   const r = crop.getRect(), s = crop.scale;
   Object.assign(textCanvas.style, { left: `${r.x * s}px`, top: `${r.y * s}px`, width: `${r.w * s}px`, height: `${r.h * s}px` });
   if (textCanvas.width !== S.W || textCanvas.height !== S.H) { textCanvas.width = S.W; textCanvas.height = S.H; }
@@ -175,6 +180,7 @@ function drawTexts() {
   if (moved) texts.syncRows();
   tctx.clearRect(0, 0, S.W, S.H);
   texts.draw(tctx);
+  previewSpeedMark(tctx, S.W, S.H, mark.opts, speed, scrub.time - rangeStart());
 }
 
 // dragging a text on the frame takes priority over the crop box

@@ -105,8 +105,9 @@ class FrameCursor {
 }
 
 /* Several inputs composed on one canvas: the browser version of the side-by-side filter graph.
-   duration is the source span after each layer's start. With a SpeedMap the output is speed.outDuration long and has no audio. */
-export async function exportComposite({ layers, W, H, fps, duration, speed = null, bg = '#000000', fontSize = 36, texts = [], audioFrom = null, enc, onProgress = null, ctl = null }) {
+   duration is the source span after each layer's start. With a SpeedMap the output is speed.outDuration long and has no audio.
+   overlay(ctx, T), when given, draws on top of each frame at output time T. */
+export async function exportComposite({ layers, W, H, fps, duration, speed = null, bg = '#000000', fontSize = 36, texts = [], overlay = null, audioFrom = null, enc, onProgress = null, ctl = null }) {
   const o = enc.opts; // read before the first await: the page may be edited while the export runs
   const M = await mb();
   const opened = await Promise.all(layers.map(l => openInput(l.mf)));
@@ -147,6 +148,7 @@ export async function exportComposite({ layers, W, H, fps, duration, speed = nul
         if (L.label) drawLabel(ctx, L.label, d.x, d.y, fontSize);
       }
       for (const tx of texts) drawText(ctx, tx);
+      overlay?.(ctx, T);
       await videoSource.add(T, 1 / fps);
       if (i % 5 === 0) onProgress?.(i / n);
     }

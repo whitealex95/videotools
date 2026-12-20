@@ -4,7 +4,7 @@ import { Scrubber, RATES } from '../assets/scrubber.js';
 import { CropBox } from '../assets/cropbox.js';
 import { ExportButton, exportComposite, drawLabel } from '../assets/browserexport.js';
 import { TextOverlays } from '../assets/textoverlay.js';
-import { SpeedMap, SpeedSegments, renderSpeedBands, speedNote } from '../assets/speed.js';
+import { SpeedMap, SpeedSegments, SpeedMarkPanel, renderSpeedBands, speedNote, drawSpeedMark, speedMarkFilters, previewSpeedMark } from '../assets/speed.js';
 
 initPage({ root: '../', active: 'sidebyside' });
 
@@ -17,6 +17,7 @@ const enc = new EncodePanel($('#encode'), { onChange: () => { syncExt(); refresh
 const texts = new TextOverlays($('#texts'), $('#addText'), { onChange: () => refresh() });
 texts.getSize = () => layout();
 const speeds = new SpeedSegments($('#speeds'), $('#addSpeed'), { getTime: () => state.otime, getRange: () => [0, duration()], getFps: fps, onChange: () => refresh() });
+const mark = new SpeedMarkPanel($('#speedmark'), { onChange: () => refresh() });
 const cmd = new CommandPanel($('#cmd'));
 cmd.getCommands = () => (bothReady() ? [buildArgs()] : []);
 cmd.getJobs = () => (bothReady() && cards.a.mf.isServer && cards.b.mf.isServer)
@@ -29,9 +30,11 @@ const exp = new ExportButton($('#actions'), {
     const layer = (card, r, d) => ({ mf: card.mf, start: card.start, crop: r, dest: d, label: labelsOn ? card.label.trim() : '' });
     const audio = $('#audio').value;
     const name = $('#out').value.split('/').pop(); // read before the await: the page may be edited while this runs
+    const speed = speedMap(), m = mark.opts;
     const blob = await exportComposite({
-      layers: [layer(cards.a, L.ra, L.pa), layer(cards.b, L.rb, L.pb)], W: L.W, H: L.H, fps: fps(), duration: duration(), speed: speedMap(),
+      layers: [layer(cards.a, L.ra, L.pa), layer(cards.b, L.rb, L.pb)], W: L.W, H: L.H, fps: fps(), duration: duration(), speed,
       bg: $('#bg').value, fontSize: Math.max(8, +$('#fontsize').value || 36), texts: texts.active(), audioFrom: audio === 'a' ? 0 : audio === 'b' ? 1 : null,
+      overlay: speed && m.on ? (c, T) => { const r = speed.rateAtOutput(T); if (r !== 1) drawSpeedMark(c, L.W, L.H, m, r); } : null,
       enc, onProgress, ctl,
     });
     return [blob, name];
@@ -328,7 +331,7 @@ function buildArgs() {
     return f.join(',');
   };
   const bg = '0x' + $('#bg').value.replace('#', '');
-  const drawtexts = texts.filters();
+  const drawtexts = [...texts.filters(), ...speedMarkFilters(mark.opts, speed)];
   const fc = [
     chain(0, cards.a, L.ra, L.pa) + '[a]',
     chain(1, cards.b, L.rb, L.pb) + '[b]',
@@ -413,6 +416,7 @@ function drawComposite(L, srcA, srcB) {
   draw(srcA, cards.a, L.ra, L.pa);
   draw(srcB, cards.b, L.rb, L.pb);
   texts.draw(ctx);
+  previewSpeedMark(ctx, L.W, L.H, mark.opts, speedMap(), state.otime);
 }
 
 

@@ -38,6 +38,9 @@ export class SpeedMap {
 
   _at(t) { return this.pieces.find(p => t < p.b) || this.pieces[this.pieces.length - 1]; }
   rateAt(t) { return this._at(t).speed; }
+  /* Speed at output time T, and the output time ranges that are not 1×. */
+  rateAtOutput(T) { return this._at(this.toSource(T)).speed; }
+  outRanges() { return this.pieces.filter(p => p.speed !== 1).map(p => ({ from: p.o, to: p.o + (p.b - p.a) / p.speed, speed: p.speed })); }
   toOutput(t) { const p = this._at(t); return p.o + (t - p.a) / p.speed; }
   toSource(T) {
     let p = this.pieces[0];
@@ -60,6 +63,75 @@ export function speedNote(map) {
   let note = `Output is ${fmtTime(map.outDuration)} long instead of ${fmtTime(map.span)}, with no sound.`;
   if (map.overlap) note += ' Some ranges overlap. The earlier range is used where they overlap.';
   return note;
+}
+
+const MARK_KEY = 'vt_speedmark';
+const MARK_POS = [['tl', 'top left'], ['tc', 'top center'], ['tr', 'top right'], ['bl', 'bottom left'], ['bc', 'bottom center'], ['br', 'bottom right']];
+export const speedLabel = speed => `${num(speed)}×`;
+
+/* Settings for the speed mark: a text such as "4×" drawn on the output while a speed range plays.
+   Size and padding (distance from the edges) are in output pixels. */
+export class SpeedMarkPanel {
+  constructor(host, { onChange = null } = {}) {
+    let saved = {};
+    try { saved = JSON.parse(localStorage.getItem(MARK_KEY) || '{}'); } catch { /* ignore */ }
+    const o = { on: false, pos: 'tr', size: 48, color: '#ffffff', pad: 24, ...saved };
+    this.f = {
+      on: el('input', { type: 'checkbox' }),
+      pos: el('select', {}, MARK_POS.map(([v, label]) => el('option', { value: v }, label))),
+      size: el('input', { type: 'number', class: 'w-s', min: 8, max: 1000, title: 'font size (px)' }),
+      color: el('input', { type: 'color', title: 'text color' }),
+      pad: el('input', { type: 'number', class: 'w-s', min: 0, max: 2000, title: 'distance from the edges (px)' }),
+    };
+    this.f.on.checked = !!o.on;
+    for (const k of ['pos', 'size', 'color', 'pad']) this.f[k].value = o[k];
+    for (const inp of Object.values(this.f)) inp.addEventListener('input', () => {
+      try { localStorage.setItem(MARK_KEY, JSON.stringify(this.opts)); } catch { /* ignore */ }
+      onChange?.();
+    });
+    const field = (label, input) => el('label', { class: 'field inline' }, el('span', {}, label), input);
+    host.append(el('div', { class: 'row', style: { gap: '6px 12px' } },
+      el('label', { class: 'check', title: 'show the speed of the current range on the output' }, this.f.on, ' speed mark'),
+      field('position', this.f.pos), field('size', this.f.size), field('color', this.f.color), field('padding', this.f.pad)));
+  }
+
+  get opts() {
+    const f = this.f;
+    return { on: f.on.checked, pos: f.pos.value, size: clamp(Math.round(+f.size.value || 48), 8, 1000), color: f.color.value, pad: clamp(Math.round(+f.pad.value || 0), 0, 2000) };
+  }
+}
+
+/* Draws "4×" at the chosen position so the glyphs sit `pad` pixels from the edges, as the ffmpeg filters below do. */
+export function drawSpeedMark(ctx, W, H, o, speed, alpha = 1) {
+  const text = speedLabel(speed);
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.font = `${o.size}px sans-serif`;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  const m = ctx.measureText(text);
+  const x = o.pos[1] === 'l' ? o.pad : o.pos[1] === 'r' ? W - m.width - o.pad : (W - m.width) / 2;
+  const y = o.pos[0] === 't' ? o.pad + m.actualBoundingBoxAscent : H - o.pad - m.actualBoundingBoxDescent;
+  ctx.fillStyle = o.color;
+  ctx.fillText(text, x, y);
+  ctx.restore();
+}
+
+/* One drawtext per speed range, enabled on that range's output time. Goes after setpts, where t is output time. */
+export function speedMarkFilters(o, map) {
+  if (!o.on || !map) return [];
+  const x = o.pos[1] === 'l' ? `${o.pad}` : o.pos[1] === 'r' ? `w-tw-${o.pad}` : '(w-tw)/2';
+  const y = o.pos[0] === 't' ? `${o.pad}` : `h-th-${o.pad}`;
+  return map.outRanges().map(r => `drawtext=text='${speedLabel(r.speed)}':font=Sans:fontsize=${o.size}:fontcolor=0x${o.color.replace('#', '')}` +
+    `:x=${x}:y=${y}:enable=gte(t\\,${num(r.from)})*lt(t\\,${num(r.to)})`);
+}
+
+/* Preview of the mark at one time. Outside every range the first range's mark is drawn faintly, so its place can be set. */
+export function previewSpeedMark(ctx, W, H, o, map, t) {
+  if (!o.on || !map) return;
+  const inside = t >= 0 && t < map.span && map.rateAt(t) !== 1;
+  if (inside) drawSpeedMark(ctx, W, H, o, map.rateAt(t));
+  else drawSpeedMark(ctx, W, H, o, map.outRanges()[0].speed, 0.35);
 }
 
 /* Thin marks under a slider for each speed segment. segs are in the slider's own time. */
